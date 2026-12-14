@@ -12,7 +12,7 @@ namespace F4R_Upscaling
 {
 	namespace
 	{
-		void FfxResourceFromDX11Texture(
+		void WrapDX11TextureAsFfxResource(
 			FfxResource& res,
 			ID3D11Resource* texture)
 		{
@@ -116,8 +116,10 @@ namespace F4R_Upscaling
 		return true;
 	}
 
-	void FidelityFX::Apply(
+	ID3D11Resource* FidelityFX::Apply(
 		ID3D11Texture2D* texture,
+		ID3D11Resource* depthResource,
+		ID3D11Resource* motionVectorResource,
 		float jitterX,
 		float jitterY,
 		std::uint32_t renderWidth,
@@ -125,12 +127,12 @@ namespace F4R_Upscaling
 	{
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
 		if (!rendererData) {
-			return;
+			return nullptr;
 		}
 
 		auto* ctx = GetImmediateContext();
 		if (!ctx) {
-			return;
+			return nullptr;
 		}
 
 		auto& aa = Upscaling::GetSingleton();
@@ -139,55 +141,66 @@ namespace F4R_Upscaling
 		const float frameTimeDelta = timer ? timer->realTimeDelta.count() * 1000.0f : 0.0f;
 
 		FfxResource colorResource;
-		FfxResourceFromDX11Texture(colorResource, texture);
+		WrapDX11TextureAsFfxResource(colorResource, texture);
 
-		FfxResource depthResource = {};
-		auto* depthTexture = reinterpret_cast<ID3D11Resource*>(rendererData->depthStencilTargets[DepthStencil::kMain].texture);
-		if (depthTexture) {
-			FfxResourceFromDX11Texture(depthResource, depthTexture);
-			if (depthResource.description.format == FFX_SURFACE_FORMAT_R32_UINT) {
-				depthResource.description.format = FFX_SURFACE_FORMAT_R32_FLOAT;
-			}
+		FfxResource providerDepth = {};
+		if (depthResource) {
+			WrapDX11TextureAsFfxResource(providerDepth, depthResource);
 		}
 		else {
-			auto* depthSRV = reinterpret_cast<ID3D11ShaderResourceView*>(rendererData->depthStencilTargets[DepthStencil::kMain].srViewDepth);
-			if (depthSRV) {
-				ID3D11Resource* depthRes = nullptr;
-				depthSRV->GetResource(&depthRes);
-				if (depthRes) {
-					FfxResourceFromDX11Texture(depthResource, depthRes);
-					if (depthResource.description.format == FFX_SURFACE_FORMAT_R32_UINT) {
-						depthResource.description.format = FFX_SURFACE_FORMAT_R32_FLOAT;
+			auto* depthTexture = reinterpret_cast<ID3D11Resource*>(rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)].texture);
+			if (depthTexture) {
+				WrapDX11TextureAsFfxResource(providerDepth, depthTexture);
+				if (providerDepth.description.format == FFX_SURFACE_FORMAT_R32_UINT) {
+					providerDepth.description.format = FFX_SURFACE_FORMAT_R32_FLOAT;
+				}
+			}
+			else {
+				auto* depthSRV = reinterpret_cast<ID3D11ShaderResourceView*>(rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)].srViewDepth);
+				if (depthSRV) {
+					ID3D11Resource* depthRes = nullptr;
+					depthSRV->GetResource(&depthRes);
+					if (depthRes) {
+						WrapDX11TextureAsFfxResource(providerDepth, depthRes);
+						if (providerDepth.description.format == FFX_SURFACE_FORMAT_R32_UINT) {
+							providerDepth.description.format = FFX_SURFACE_FORMAT_R32_FLOAT;
+						}
+						SafeRelease(depthRes);
 					}
-					SafeRelease(depthRes);
 				}
-			}
-			if (!depthResource.resource) {
-				std::memset(&depthResource, 0, sizeof(FfxResource));
-				depthResource.description.type = FFX_RESOURCE_TYPE_TEXTURE2D;
-				depthResource.description.usage = static_cast<FfxResourceUsage>(FFX_RESOURCE_STATE_PIXEL_COMPUTE_READ);
+				if (!providerDepth.resource) {
+					std::memset(&providerDepth, 0, sizeof(FfxResource));
+					providerDepth.description.type = FFX_RESOURCE_TYPE_TEXTURE2D;
+					providerDepth.description.usage = static_cast<FfxResourceUsage>(FFX_RESOURCE_STATE_PIXEL_COMPUTE_READ);
+				}
 			}
 		}
 
-		FfxResource mvResource = {};
-		auto* mvTexture = reinterpret_cast<ID3D11Resource*>(rendererData->renderTargets[RenderTarget::kMotionVectors].texture);
-		if (mvTexture) {
-			FfxResourceFromDX11Texture(mvResource, mvTexture);
+		FfxResource providerMotionVectors = {};
+		if (motionVectorResource) {
+			WrapDX11TextureAsFfxResource(providerMotionVectors, motionVectorResource);
 		}
 		else {
-			auto* mvSRV = reinterpret_cast<ID3D11ShaderResourceView*>(rendererData->renderTargets[RenderTarget::kMotionVectors].srView);
-			if (mvSRV) {
-				ID3D11Resource* mvRes = nullptr;
-				mvSRV->GetResource(&mvRes);
-				if (mvRes) {
-					FfxResourceFromDX11Texture(mvResource, mvRes);
-					SafeRelease(mvRes);
-				}
+			const std::uint32_t motionVectorSlot = ResolveRenderTargetID(RE::BSGraphics::RenderTargetID::kGBufferMotionVectors);
+			auto* mvTexture = reinterpret_cast<ID3D11Resource*>(rendererData->renderTargets[motionVectorSlot].texture);
+			if (mvTexture) {
+				WrapDX11TextureAsFfxResource(providerMotionVectors, mvTexture);
 			}
-			if (!mvResource.resource) {
-				std::memset(&mvResource, 0, sizeof(FfxResource));
-				mvResource.description.type = FFX_RESOURCE_TYPE_TEXTURE2D;
-				mvResource.description.usage = static_cast<FfxResourceUsage>(FFX_RESOURCE_STATE_PIXEL_COMPUTE_READ);
+			else {
+				auto* mvSRV = reinterpret_cast<ID3D11ShaderResourceView*>(rendererData->renderTargets[motionVectorSlot].srView);
+				if (mvSRV) {
+					ID3D11Resource* mvRes = nullptr;
+					mvSRV->GetResource(&mvRes);
+					if (mvRes) {
+						WrapDX11TextureAsFfxResource(providerMotionVectors, mvRes);
+						SafeRelease(mvRes);
+					}
+				}
+				if (!providerMotionVectors.resource) {
+					std::memset(&providerMotionVectors, 0, sizeof(FfxResource));
+					providerMotionVectors.description.type = FFX_RESOURCE_TYPE_TEXTURE2D;
+					providerMotionVectors.description.usage = static_cast<FfxResourceUsage>(FFX_RESOURCE_STATE_PIXEL_COMPUTE_READ);
+				}
 			}
 		}
 
@@ -208,8 +221,8 @@ namespace F4R_Upscaling
 		FfxFsr3DispatchUpscaleDescription dispatch = {};
 		dispatch.commandList = reinterpret_cast<FfxCommandList>(ctx);
 		dispatch.color = colorResource;
-		dispatch.depth = depthResource;
-		dispatch.motionVectors = mvResource;
+		dispatch.depth = providerDepth;
+		dispatch.motionVectors = providerMotionVectors;
 		dispatch.upscaleOutput = colorResource;
 		dispatch.jitterOffset.x = -jitterX;
 		dispatch.jitterOffset.y = -jitterY;
@@ -233,14 +246,6 @@ namespace F4R_Upscaling
 		dispatch.frameID = static_cast<std::uint64_t>(RE::BSGraphics::State::GetSingleton()->frameCount);
 
 		FfxErrorCode err = ffxFsr3ContextDispatchUpscale(&fsrContext, &dispatch);
-		if (err != FFX_OK) {
-			static bool dispatchLogged = false;
-			if (!dispatchLogged) {
-				dispatchLogged = true;
-				F4R_Upscaling::g_logger->LogError("ffxFsr3ContextDispatchUpscale failed error={} (0x{:x})",
-					static_cast<int>(err), static_cast<int>(err));
-			}
-		}
 
 		ID3D11Buffer* nullCB = nullptr;
 		std::array<ID3D11UnorderedAccessView*, 8> nullUAVs{};
@@ -250,7 +255,17 @@ namespace F4R_Upscaling
 		ctx->CSSetShaderResources(0, static_cast<UINT>(nullSRVs.size()), nullSRVs.data());
 		ctx->CSSetShader(nullptr, nullptr, 0);
 
-		aa.resetHistory = false;
+		if (err != FFX_OK) {
+			static bool dispatchLogged = false;
+			if (!dispatchLogged) {
+				dispatchLogged = true;
+				F4R_Upscaling::g_logger->LogError("ffxFsr3ContextDispatchUpscale failed error={} (0x{:x})",
+					static_cast<int>(err), static_cast<int>(err));
+			}
+			return nullptr;
+		}
+
+		return static_cast<ID3D11Resource*>(texture);
 	}
 
 }

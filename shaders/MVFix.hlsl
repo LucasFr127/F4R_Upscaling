@@ -1,107 +1,107 @@
-cbuffer MotionVectorConstants : register(b0)
+cbuffer MotionViewConstants : register(b0)
 {
-    uint2 ScreenSize;
-    uint2 RenderSize;
-    float4 CameraData;
+	float2 RenderExtent;
+	float2 OutputExtent;
 };
 
-Texture2D<float2> MotionVectorInput : register(t0);
-Texture2D<float> DepthInput : register(t1);
-RWTexture2D<float2> MotionVectorOutput : register(u0);
-
-float GetScreenDepth(float depth)
+cbuffer ViewDepthConstants : register(b1)
 {
-    return CameraData.w / (-depth * CameraData.z + CameraData.x);
+	float4 DepthPlanes;
+};
+
+Texture2D<float2> MotionInput : register(t1);
+Texture2D<float> DepthInput : register(t2);
+RWTexture2D<float2> MotionOutput : register(u1);
+
+float ViewDistanceFromDepth(float a_depth)
+{
+	return DepthPlanes.w / (-a_depth * DepthPlanes.z + DepthPlanes.x);
 }
 
 [numthreads(8, 8, 1)]
-void main(uint3 dispatchID : SV_DispatchThreadID)
+void main(uint3 a_threadId : SV_DispatchThreadID)
 {
-    if (any(dispatchID.xy >= RenderSize))
-        return;
+	if (any(a_threadId.xy >= uint2(RenderExtent)))
+		return;
 
-    float depth = DepthInput[dispatchID.xy];
-    float2 motionVector = MotionVectorInput[dispatchID.xy];
-    float centerDist = GetScreenDepth(depth);
-    float farFactor = smoothstep(80.0, 250.0, centerDist);
+	float depth = DepthInput[a_threadId.xy];
+	float2 motion = MotionInput[a_threadId.xy];
+	float centerDistance = ViewDistanceFromDepth(depth);
+	float farBlend = smoothstep(80.0, 250.0, centerDistance);
 
-    if (farFactor > 0.0)
-    {
-        float renderScale = (float)RenderSize.x / (float)ScreenSize.x;
-        float invScale = 1.0 - renderScale;
-        float depthThresholdInner = lerp(0.97, 0.985, saturate(invScale / 0.5));
-        float depthThresholdOuter = lerp(0.985, 0.992, saturate(invScale / 0.5));
-        float mvPenalty = 0.40 / max(renderScale, 0.5);
+	if (farBlend > 0.0)
+	{
+		float scale = RenderExtent.x / OutputExtent.x;
+		float inverseScale = 1.0 - scale;
+		float nearThreshold = lerp(0.97, 0.985, saturate(inverseScale / 0.5));
+		float farThreshold = lerp(0.985, 0.992, saturate(inverseScale / 0.5));
+		float motionPenalty = 0.40 / max(scale, 0.5);
 
-        float blendStrength;
-        if (renderScale > 0.62)
-            blendStrength = 1.0;
-        else if (renderScale > 0.54)
-            blendStrength = 0.82;
-        else
-            blendStrength = 0.72;
+		float blend;
+		if (scale > 0.62)
+			blend = 1.0;
+		else if (scale > 0.54)
+			blend = 0.82;
+		else
+			blend = 0.72;
 
-        float2 mvAccum = 0.0;
-        float totalWeight = 0.0;
+		float2 accumulatedMotion = 0.0;
+		float accumulatedWeight = 0.0;
 
-        for (int y = -1; y <= 1; y++)
-        {
-            for (int x = -1; x <= 1; x++)
-            {
-                if (x == 0 && y == 0)
-                    continue;
+		for (int y = -1; y <= 1; y++)
+		{
+			for (int x = -1; x <= 1; x++)
+			{
+				if (x == 0 && y == 0)
+					continue;
+				int2 samplePosition = int2(a_threadId.xy) + int2(x, y);
+				if (any(samplePosition < 0) || any(samplePosition >= int2(RenderExtent)))
+					continue;
+				float neighborDistance = ViewDistanceFromDepth(DepthInput[samplePosition]);
+				if (neighborDistance < centerDistance * nearThreshold)
+				{
+					float weight = 1.0 / (neighborDistance * neighborDistance * 0.0005 + 1.0);
+					float2 neighborMotion = MotionInput[samplePosition];
+					float motionDifference = length(neighborMotion - motion);
+					weight *= exp(-motionDifference * motionPenalty);
+					accumulatedMotion += neighborMotion * weight;
+					accumulatedWeight += weight;
+				}
+			}
+		}
 
-                int2 samplePos = int2(dispatchID.xy) + int2(x, y);
-                if (any(samplePos < 0) || any(samplePos >= int2(RenderSize)))
-                    continue;
+		if (accumulatedWeight == 0.0)
+		{
+			for (int y = -2; y <= 2; y++)
+			{
+				for (int x = -2; x <= 2; x++)
+				{
+					if (abs(x) <= 1 && abs(y) <= 1)
+						continue;
+					int2 samplePosition = int2(a_threadId.xy) + int2(x, y);
+					if (any(samplePosition < 0) || any(samplePosition >= int2(RenderExtent)))
+						continue;
+					float neighborDistance = ViewDistanceFromDepth(DepthInput[samplePosition]);
+					if (neighborDistance < centerDistance * farThreshold)
+					{
+						float weight = 1.0 / (neighborDistance * neighborDistance * 0.0004 + 1.0);
+						float2 neighborMotion = MotionInput[samplePosition];
+						float motionDifference = length(neighborMotion - motion);
+						weight *= exp(-motionDifference * (motionPenalty * 1.5));
+						weight *= 0.45;
+						accumulatedMotion += neighborMotion * weight;
+						accumulatedWeight += weight;
+					}
+				}
+			}
+		}
 
-                float neighborDist = GetScreenDepth(DepthInput[samplePos]);
-                if (neighborDist < centerDist * depthThresholdInner)
-                {
-                    float w = 1.0 / (neighborDist * neighborDist * 0.0005 + 1.0);
-                    float2 neighborMV = MotionVectorInput[samplePos];
-                    float mvDiff = length(neighborMV - motionVector);
-                    w *= exp(-mvDiff * mvPenalty);
-                    mvAccum += neighborMV * w;
-                    totalWeight += w;
-                }
-            }
-        }
+		if (accumulatedWeight > 0.0)
+		{
+			float2 blendedMotion = accumulatedMotion / accumulatedWeight;
+			motion = lerp(motion, blendedMotion, farBlend * blend);
+		}
+	}
 
-        if (totalWeight == 0.0)
-        {
-            for (int y = -2; y <= 2; y++)
-            {
-                for (int x = -2; x <= 2; x++)
-                {
-                    if (abs(x) <= 1 && abs(y) <= 1)
-                        continue;
-
-                    int2 samplePos = int2(dispatchID.xy) + int2(x, y);
-                    if (any(samplePos < 0) || any(samplePos >= int2(RenderSize)))
-                        continue;
-
-                    float neighborDist = GetScreenDepth(DepthInput[samplePos]);
-                    if (neighborDist < centerDist * depthThresholdOuter)
-                    {
-                        float w = 1.0 / (neighborDist * neighborDist * 0.0004 + 1.0);
-                        float2 neighborMV = MotionVectorInput[samplePos];
-                        float mvDiff = length(neighborMV - motionVector);
-                        w *= exp(-mvDiff * (mvPenalty * 1.5));
-                        w *= 0.45;
-                        mvAccum += neighborMV * w;
-                        totalWeight += w;
-                    }
-                }
-            }
-        }
-
-        if (totalWeight > 0.0)
-        {
-            float2 fixedMotionVector = mvAccum / totalWeight;
-            motionVector = lerp(motionVector, fixedMotionVector, farFactor * blendStrength);
-        }
-    }
-
-    MotionVectorOutput[dispatchID.xy] = motionVector;
+	MotionOutput[a_threadId.xy] = motion;
 }

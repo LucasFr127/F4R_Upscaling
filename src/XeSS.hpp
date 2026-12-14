@@ -59,6 +59,20 @@ namespace F4R_Upscaling
 		float velocityScaleX = 0.0f;
 		float velocityScaleY = 0.0f;
 
+		struct SharedInput
+		{
+			ID3D11Resource* source = nullptr;
+			ID3D12Resource* resource12 = nullptr;
+
+			~SharedInput()
+			{
+				SafeRelease(resource12);
+				SafeRelease(source);
+			}
+		};
+
+		std::array<SharedInput, 3> sharedInputs{};
+
 		[[nodiscard]] static XeSS& GetSingleton();
 
 		XeSS(const XeSS&) = delete;
@@ -79,10 +93,10 @@ namespace F4R_Upscaling
 			DXGI_FORMAT a_srvFormat = DXGI_FORMAT_UNKNOWN,
 			DXGI_FORMAT a_uavFormat = DXGI_FORMAT_UNKNOWN);
 
-		void Execute(
-			SharedTexture2D* a_color,
-			SharedTexture2D* a_motionVectors,
-			SharedTexture2D* a_depth,
+		bool Execute(
+			ID3D11Resource* a_color,
+			ID3D11Resource* a_motionVectors,
+			ID3D11Resource* a_depth,
 			SharedTexture2D* a_output,
 			float a_jitterX,
 			float a_jitterY,
@@ -92,6 +106,9 @@ namespace F4R_Upscaling
 
 	private:
 		XeSS() = default;
+
+		ID3D12Resource* AcquireSharedInput(std::uint32_t a_slot, ID3D11Resource* a_source);
+		void ReleaseSharedInputs();
 	};
 }
 #endif

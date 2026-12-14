@@ -16,10 +16,9 @@ namespace
 		g_originalLoading_ResetDynamicResolution();
 
 		auto& rtMgr = *RenderTargetManager::GetSingleton();
-		SetGlobalDynamicRatio(rtMgr, 1.0f, 1.0f);
+		rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
 		GetSetCurrentViewportDefault()(&rtMgr);
 		auto& up = Upscaling::GetSingleton();
-		up.InvalidateFlareDepth();
 		up.RequestReset();
 		up.ReleaseHBAOCache();
 		up.ReleaseScaledTargets();
@@ -36,6 +35,8 @@ namespace
 		auto& up = Upscaling::GetSingleton();
 		const auto& state = *State::GetSingleton();
 
+		up.ReinstateVatsMask();
+
 		if (up.scaledTargetsOverridden) {
 			up.AbortFullExtentPass();
 		}
@@ -50,15 +51,15 @@ namespace
 
 		if (needUpscale && !up.seamVisited) {
 			F4R_Upscaling::g_logger->LogWarning(
-				"MissedSeam frame={} scale={:.3f} ratio={:.3f}/{:.3f}: upscale call site missed, recovering",
+				"MissedSeam frame={} scale={:.3f} ratio={:.3f}/{:.3f}: upscale call site missed",
 				state.frameCount, up.currentScale,
-				GetDynWidthRatio(rtMgr), GetDynHeightRatio(rtMgr));
-			up.Apply();
-			up.savedWidthRatio = GetDynWidthRatio(rtMgr);
-			up.savedHeightRatio = GetDynHeightRatio(rtMgr);
+				GetDynamicWidthRatio(rtMgr), GetDynamicHeightRatio(rtMgr));
 		}
 
-		SetGlobalDynamicRatio(rtMgr, up.savedWidthRatio, up.savedHeightRatio);
+		up.SettleSeamBeforeUI();
+
+		rtMgr.SetDynamicResolutionState(up.savedWidthRatio, up.savedHeightRatio,
+			up.savedWidthRatio != 1.0f || up.savedHeightRatio != 1.0f);
 		GetSetCurrentViewportDefault()(&rtMgr);
 	}
 }

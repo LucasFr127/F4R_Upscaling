@@ -11,14 +11,12 @@ namespace F4R_Upscaling
 		}
 
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
-		auto& rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
 		auto* device = GetRenderer();
-		const auto* targetIDs = GetRenderTargetIDs(rtMgr);
-		if (!rendererData || !device || !targetIDs) {
+		if (!rendererData || !device) {
 			return;
 		}
 
-		const std::uint32_t slot = targetIDs[LogicalRenderTarget::kSSLRBlurH];
+		const std::uint32_t slot = ResolveRenderTargetID(RE::BSGraphics::RenderTargetID::kSSRBlurred0);
 		if (slot >= rendererData->renderTargets.size()) {
 			return;
 		}
@@ -97,13 +95,12 @@ namespace F4R_Upscaling
 		pooledProxyActive = false;
 
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
-		auto& rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
-		const auto* targetIDs = GetRenderTargetIDs(rtMgr);
+		const std::uint32_t sslrBlurHSlot = ResolveRenderTargetID(RE::BSGraphics::RenderTargetID::kSSRBlurred0);
 
-		const bool slotReused = rendererData && targetIDs && targetIDs[LogicalRenderTarget::kSSLRBlurH] != pooledProxySlot;
+		const bool slotReused = rendererData && sslrBlurHSlot != pooledProxySlot;
 		if (slotReused) {
 			F4R_Upscaling::g_logger->LogWarning("SSLR pooled slot moved while it was held: slot={} now={}",
-				pooledProxySlot, targetIDs[LogicalRenderTarget::kSSLRBlurH]);
+				pooledProxySlot, sslrBlurHSlot);
 		}
 
 		if (rendererData && pooledProxySlot < rendererData->renderTargets.size() && rendererData->renderTargets[pooledProxySlot].texture == reinterpret_cast<REX::W32::ID3D11Texture2D*>(pooledProxyTexture->resource)) {

@@ -121,13 +121,6 @@ namespace F4R_Upscaling
 		setEntry("fAnisotropicMipBias", FormatFloat(settings.anisotropicMipBias),
 			"; -0.0001 = default safety net to preserve samplers from being overridden\n"
 			"; Ranging from -2.0 to 0.0");
-		setEntry("bPipboyMenu", FormatBoolText(settings.bPipboyMenu),
-			"; Block upscaling in Pipboy menu when false");
-		setEntry("bExamineMenu", FormatBoolText(settings.bExamineMenu),
-			"; Block upscaling in Examine/Workbench menus when false\n"
-			"; false also disables postAA in those menus");
-		setEntry("bPauseMenu", FormatBoolText(settings.bPauseMenu),
-			"; Block upscaling while Pause menu is open when false");
 
 		ini.SaveFile(a_path.c_str());
 	}

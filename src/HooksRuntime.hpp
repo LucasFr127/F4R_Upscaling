@@ -61,25 +61,22 @@ namespace
 
 namespace F4R_Upscaling
 {
-	void EnsureFullScreenBlurHook();
-
 	void InstallTAAOffWhileUpscHook();
 	void InstallPreRenderUpdateUpscStateHook();
 	void InstallPostRenderUpscThenRestoreFullResHook();
 	void InstallSamplerStateOverrideMipBiasHook();
 	void InstallSamplerStateRestoreMipBiasHook();
-	void InstallEffectsPreserveJitterHook();
+	void InstallRenderEffectRangeHook();
 	void InstallDeferredCompositeRenderPassHook();
 	void InstallDeferredCompositeFogPassHook();
 	void InstallDeferredCompositeEndHook();
 	void InstallLoadingResetDynamicResolutionHook();
 	void InstallImageSpaceRestoreDynamicResolutionHook();
-	void InstallLensFlareForceFullResDepthHook();
-	void InstallVatsTargetSetPixelConstantHook();
+	void InstallLensFlareDepthOverrideHook();
 	void InstallHBAORenderHook();
 	void InstallSSLRSetRayStartHook();
 	void InstallSSRLAcquireBlurHHook();
 	void InstallSSRLReleaseBlurHHook();
 	void InstallPipboyMenuRenderHook();
-	void InstallInterface3DRendererCreateHook();
+	void InstallDrawWorldBeginHooks();
 }

@@ -16,7 +16,7 @@ namespace F4R_Upscaling
 
 		InstallSamplerStateRestoreMipBiasHook();
 
-		InstallEffectsPreserveJitterHook();
+		InstallRenderEffectRangeHook();
 
 		InstallDeferredCompositeRenderPassHook();
 
@@ -28,9 +28,7 @@ namespace F4R_Upscaling
 
 		InstallImageSpaceRestoreDynamicResolutionHook();
 
-		InstallLensFlareForceFullResDepthHook();
-
-		InstallVatsTargetSetPixelConstantHook();
+		InstallLensFlareDepthOverrideHook();
 
 		InstallHBAORenderHook();
 
@@ -42,6 +40,6 @@ namespace F4R_Upscaling
 
 		InstallPipboyMenuRenderHook();
 
-		InstallInterface3DRendererCreateHook();
+		InstallDrawWorldBeginHooks();
 	}
 }

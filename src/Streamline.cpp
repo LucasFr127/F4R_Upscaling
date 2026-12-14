@@ -45,6 +45,21 @@ namespace F4R_Upscaling
 		{
 			return sl::float3(a_v[0], a_v[1], a_v[2]);
 		}
+
+		std::optional<sl::DLSSMode> SelectDLSSMode(QualityMode a_qualityMode) noexcept
+		{
+			switch (a_qualityMode) {
+				case QualityMode::Native:
+					return sl::DLSSMode::eDLAA;
+				case QualityMode::Quality:
+					return sl::DLSSMode::eMaxQuality;
+				case QualityMode::Balanced:
+					return sl::DLSSMode::eBalanced;
+				case QualityMode::Performance:
+					return sl::DLSSMode::eMaxPerformance;
+			}
+			return std::nullopt;
+		}
 	}
 
 	void Streamline::LoadInterposer()
@@ -320,11 +335,14 @@ namespace F4R_Upscaling
 		}
 	}
 
-	void Streamline::Evaluate(
+	bool Streamline::Evaluate(
 		ID3D11Resource* a_colorResource,
 		ID3D11ShaderResourceView* a_colorSRV,
 		ID3D11Resource* a_colorOutResource,
 		ID3D11Resource* a_motionVectorsResource,
+		ID3D11Resource* a_depthResource,
+		ID3D11Resource* a_transparencyResource,
+		ID3D11Resource* a_reactiveResource,
 		float a_jitterX,
 		float a_jitterY,
 		std::uint32_t a_renderWidth,
@@ -337,7 +355,7 @@ namespace F4R_Upscaling
 				tokenLogged = true;
 				F4R_Upscaling::g_logger->LogError("Could not get frame token");
 			}
-			return;
+			return false;
 		}
 
 		UpdateConstants(a_jitterX, a_jitterY);
@@ -347,18 +365,13 @@ namespace F4R_Upscaling
 
 		auto* ctx = reinterpret_cast<ID3D11DeviceContext*>(rendererData->context);
 		if (!ctx) {
-			return;
+			return false;
 		}
 
-		sl::DLSSMode mode = sl::DLSSMode::eDLAA;
-		if (a_qualityMode == QualityMode::Quality) {
-			mode = sl::DLSSMode::eMaxQuality;
-		}
-		else if (a_qualityMode == QualityMode::Balanced) {
-			mode = sl::DLSSMode::eBalanced;
-		}
-		else if (a_qualityMode == QualityMode::Performance) {
-			mode = sl::DLSSMode::eMaxPerformance;
+		const auto mode = SelectDLSSMode(a_qualityMode);
+		if (!mode) {
+			F4R_Upscaling::g_logger->LogError("DLSS: unsupported quality mode {}", static_cast<int>(a_qualityMode));
+			return false;
 		}
 
 		bool isHDR = false;
@@ -369,7 +382,7 @@ namespace F4R_Upscaling
 		}
 
 		sl::DLSSOptions options{};
-		options.mode = mode;
+		options.mode = *mode;
 		options.outputWidth = state.screenWidth;
 		options.outputHeight = state.screenHeight;
 		options.colorBuffersHDR = isHDR ? sl::Boolean::eTrue : sl::Boolean::eFalse;
@@ -388,6 +401,10 @@ namespace F4R_Upscaling
 			options.performancePreset = options.ultraPerformancePreset =
 			options.ultraQualityPreset = preset;
 
+		if (!slDLSSSetOptions) {
+			F4R_Upscaling::g_logger->LogError("DLSS: slDLSSSetOptions is unavailable");
+			return false;
+		}
 		sl::Result res = slDLSSSetOptions(viewport, options);
 		if (res != sl::Result::eOk) {
 			static bool optionsLogged = false;
@@ -395,39 +412,49 @@ namespace F4R_Upscaling
 				optionsLogged = true;
 				F4R_Upscaling::g_logger->LogCritical("Could not enable DLSS (result={})", static_cast<int>(res));
 			}
+			return false;
 		}
 
 		sl::Resource colorIn(sl::ResourceType::eTex2d, a_colorResource);
 		sl::Resource colorOut(sl::ResourceType::eTex2d, a_colorOutResource ? a_colorOutResource : a_colorResource);
-		sl::Resource depth(sl::ResourceType::eTex2d, reinterpret_cast<void*>(rendererData->depthStencilTargets[2].texture));
+		void* depthTexture = a_depthResource ? reinterpret_cast<void*>(a_depthResource) : nullptr;
+		if (!depthTexture) {
+			depthTexture = reinterpret_cast<void*>(rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)].texture);
+		}
+		sl::Resource depth(sl::ResourceType::eTex2d, depthTexture);
 		sl::Resource motionVectors(sl::ResourceType::eTex2d, a_motionVectorsResource);
+		sl::Resource transparency(sl::ResourceType::eTex2d, a_transparencyResource);
+		sl::Resource reactive(sl::ResourceType::eTex2d, a_reactiveResource);
 
-		sl::Extent lowExtent{ 0, 0, a_renderWidth, a_renderHeight };
-		sl::Extent fullExtent{ 0, 0, state.screenWidth, state.screenHeight };
-		const bool isQuality = (mode != sl::DLSSMode::eDLAA);
-		const sl::Extent& inputExtent = isQuality ? lowExtent : fullExtent;
-		const sl::Extent& outputExtent = fullExtent;
-		const sl::Extent& vectorExtent = isQuality ? lowExtent : fullExtent;
+		const sl::Extent inputExtent{ 0, 0, a_renderWidth, a_renderHeight };
+		const sl::Extent outputExtent{ 0, 0, state.screenWidth, state.screenHeight };
 
-		std::array<sl::ResourceTag, 4> tags = {
-			sl::ResourceTag(&colorIn, sl::kBufferTypeScalingInputColor, sl::eOnlyValidNow, &inputExtent),
-			sl::ResourceTag(&colorOut, sl::kBufferTypeScalingOutputColor, sl::eOnlyValidNow, &outputExtent),
-			sl::ResourceTag(&depth, sl::kBufferTypeDepth, sl::eValidUntilPresent, &vectorExtent),
-			sl::ResourceTag(&motionVectors, sl::kBufferTypeMotionVectors, sl::eValidUntilPresent, &vectorExtent),
-		};
+		std::array<sl::ResourceTag, 6> tags{};
+		std::uint32_t tagCount = 0;
+		tags[tagCount++] = sl::ResourceTag(&colorIn, sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &inputExtent);
+		tags[tagCount++] = sl::ResourceTag(&colorOut, sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &outputExtent);
+		tags[tagCount++] = sl::ResourceTag(&depth, sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilEvaluate, &inputExtent);
+		tags[tagCount++] = sl::ResourceTag(&motionVectors, sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &inputExtent);
+		if (a_transparencyResource) {
+			tags[tagCount++] = sl::ResourceTag(&transparency, sl::kBufferTypeTransparencyHint, sl::ResourceLifecycle::eValidUntilEvaluate, &inputExtent);
+		}
+		if (a_reactiveResource) {
+			tags[tagCount++] = sl::ResourceTag(&reactive, sl::kBufferTypeBiasCurrentColorHint, sl::ResourceLifecycle::eValidUntilEvaluate, &inputExtent);
+		}
 
 		if (!slSetTagForFrame) {
 			F4R_Upscaling::g_logger->LogError("slSetTagForFrame not found in interposer");
-			return;
+			return false;
 		}
 
-		res = slSetTagForFrame(*frameToken, viewport, tags.data(), static_cast<std::uint32_t>(tags.size()), ctx);
+		res = slSetTagForFrame(*frameToken, viewport, tags.data(), tagCount, ctx);
 		if (res != sl::Result::eOk) {
 			static bool tagLogged = false;
 			if (!tagLogged) {
 				tagLogged = true;
 				F4R_Upscaling::g_logger->LogError("slSetTagForFrame failed (result={})", static_cast<int>(res));
 			}
+			return false;
 		}
 
 		std::array<const sl::BaseStructure*, 1> inputs = { &viewport };
@@ -438,6 +465,7 @@ namespace F4R_Upscaling
 				evalLogged = true;
 				F4R_Upscaling::g_logger->LogError("slEvaluateFeature failed (result={})", static_cast<int>(res));
 			}
+			return false;
 		}
 
 		ID3D11Buffer* nullCB = nullptr;
@@ -447,6 +475,7 @@ namespace F4R_Upscaling
 		ctx->CSSetUnorderedAccessViews(0, static_cast<UINT>(nullUAVs.size()), nullUAVs.data(), nullptr);
 		ctx->CSSetShaderResources(0, static_cast<UINT>(nullSRVs.size()), nullSRVs.data());
 		ctx->CSSetShader(nullptr, nullptr, 0);
+		return true;
 	}
 }
 #endif

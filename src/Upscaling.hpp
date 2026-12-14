@@ -18,9 +18,7 @@ namespace F4R_Upscaling
 	public:
 		enum class ProxyPass : std::uint8_t
 		{
-			IsFirst = 0,
-			IsSecond,
-			SSLR,
+			SSLR = 0,
 			CompositeA,
 			CompositeB,
 			Count
@@ -51,7 +49,6 @@ namespace F4R_Upscaling
 		void InstallHooks();
 
 		void Update();
-		void Apply();
 
 		void OverrideSamplerStates();
 		void ResetSamplerStates();
@@ -63,13 +60,8 @@ namespace F4R_Upscaling
 		void RestoreAASettings();
 		void ReturnToVanilla();
 		void CheckResources();
-		void EnsureFlareResources(ID3D11Device* a_device, std::uint32_t a_width, std::uint32_t a_height);
-		void InvalidateFlareDepth();
 		void PollRuntimeSettings();
 		void RequestReset();
-		void BuildFlareDepth(RE::BSGraphics::RenderTargetManager& a_rtMgr);
-		void PushFlareDepth();
-		void PopFlareDepth();
 
 		void RefreshHBAOCache();
 		void ReleaseHBAOCache();
@@ -77,9 +69,30 @@ namespace F4R_Upscaling
 			ID3D11Device* a_device,
 			std::uint32_t a_width,
 			std::uint32_t a_height,
-			DXGI_FORMAT a_backBufferFormat,
+			DXGI_FORMAT a_textureFormat,
 			DXGI_FORMAT a_srvFormat);
 		void EnsureMotionVectorFixResources(ID3D11Device* a_device);
+		void EnsureSeamResources(
+			ID3D11Device* a_device,
+			std::uint32_t a_width,
+			std::uint32_t a_height,
+			DXGI_FORMAT a_colorTextureFormat,
+			DXGI_FORMAT a_colorSrvFormat);
+		void EnsureChainInputResources(ID3D11Device* a_device);
+		bool DispatchInputPrepare(std::uint32_t a_width, std::uint32_t a_height);
+		bool PrepareMvFixInputs(std::uint32_t a_width, std::uint32_t a_height);
+		bool PrepareProviderInputs(std::uint32_t a_width, std::uint32_t a_height, Method a_method);
+		void RestoreChainBuffers(std::uint32_t a_width, std::uint32_t a_height);
+		bool CommitUpscaledScene(ID3D11Resource* a_providerOutput);
+		bool RunSeamForRange(bool a_fullRange);
+		void ConfigureTemporalState();
+		[[nodiscard]] bool IsStartupGuardPassed() const noexcept;
+		void ReturnChainToFullExtent();
+		void OverrideVatsMask();
+		void ReinstateVatsMask();
+		void SettleSeamBeforeUI();
+		void ReleaseHeldChainTriangle();
+		void ReleaseSeamResources();
 		bool EnterHBAO();
 		void ExitHBAO();
 		void InvokeHBAODynRes(bool a_dynamic);
@@ -89,6 +102,8 @@ namespace F4R_Upscaling
 			bool a_clearProxies);
 		void ExitFullExtentPass(ProxyPass a_pass, std::span<const std::uint32_t> a_copyOut);
 		void AbortFullExtentPass();
+		bool PushFullExtentDepth();
+		void PopFullExtentDepth();
 		void ReapplyFullExtentOverride();
 		void ApplyFullExtentOverride();
 		void ResetProxyPassProfiles();
@@ -100,7 +115,6 @@ namespace F4R_Upscaling
 		void EndSSLRPass();
 		void PushUnitScreenTriangle();
 		void PopUnitScreenTriangle();
-		[[nodiscard]] bool HasScaledTargets() const noexcept { return scaledTargetsValid; }
 		void ReleaseScaledTargets();
 
 		Settings settings;
@@ -110,34 +124,52 @@ namespace F4R_Upscaling
 		bool resetHistory = false;
 		bool samplerBiasActive = false;
 
-		std::unique_ptr<Texture2D> workingTexture;
 		std::unique_ptr<Texture2D> dlssOutputTexture;
-		std::unique_ptr<Texture2D> motionVectorTexture;
-		std::unique_ptr<Texture2D> tempTexture;
 		ID3D11ComputeShader* mvFixShader = nullptr;
-		ID3D11Buffer* mvFixCB = nullptr;
 		ID3D11ComputeShader* rcasShader = nullptr;
 		ID3D11Buffer* rcasCB = nullptr;
 
-		std::unique_ptr<SharedTexture2D> xessColorTexture;
-		std::unique_ptr<SharedTexture2D> xessMotionVectorTexture;
-		std::unique_ptr<SharedTexture2D> xessDepthTexture;
-		std::unique_ptr<SharedTexture2D> xessOutputTexture;
-		ID3D11ComputeShader* depthCopyShader = nullptr;
+		std::unique_ptr<Texture2D> seamColor;
+		std::unique_ptr<Texture2D> seamDepth;
+		std::unique_ptr<Texture2D> seamMotion;
+		std::unique_ptr<Texture2D> seamTransparency;
+		std::unique_ptr<Texture2D> reactiveMaskHint;
+		std::unique_ptr<Texture2D> seamSharpenTexture;
+		ID3D11ComputeShader* seamPrepareShader = nullptr;
+		ID3D11Buffer* seamPrepareCB = nullptr;
+		ID3D11ComputeShader* sanitizeColorShader = nullptr;
+		ID3D11Buffer* sanitizeColorCB = nullptr;
+		ID3D11Buffer* seamMvFixCB = nullptr;
+		ID3D11Buffer* seamViewDepthCB = nullptr;
+		ID3D11VertexShader* seamTriangleVS = nullptr;
+		ID3D11PixelShader* depthRefractionShader = nullptr;
+		ID3D11PixelShader* aboveWaterStencilShader = nullptr;
+		ID3D11PixelShader* chainInputsShader = nullptr;
+		ID3D11Buffer* seamResolveCB = nullptr;
+		ID3D11Buffer* seamNearestCB = nullptr;
+		ID3D11SamplerState* seamLinearClamp = nullptr;
+		ID3D11RasterizerState* seamRasterizer = nullptr;
+		ID3D11BlendState* seamBlend = nullptr;
+		ID3D11DepthStencilState* seamDepthWriteState = nullptr;
+		ID3D11DepthStencilState* seamStencilWriteState = nullptr;
+		std::unique_ptr<Texture2D> chainDepthCopy;
+		std::unique_ptr<Texture2D> chainRefractionCopy;
+		std::unique_ptr<Texture2D> chainMotionCopy;
+		std::unique_ptr<Texture2D> chainMaterialCopy;
+		ID3D11ShaderResourceView* chainStencilSRV = nullptr;
+		std::unique_ptr<Texture2D> vatsMaskTarget;
+		RE::BSGraphics::RenderTarget vatsMaskOriginal{};
+		bool vatsMaskOverridden = false;
+		bool vatsMaskWritten = false;
+		RE::NiPointer<RE::BSTriShape> chainTriangleOriginal;
+		bool chainTriangleAtUnit = false;
+		bool seamPublicationDone = false;
+		bool fullEffectsRangeLatch = false;
+		bool seamRanThisRange = false;
+		bool providerOutputLatched = false;
+		std::uint32_t seamFrameStamp = UINT32_MAX;
 
-		std::unique_ptr<Texture2D> flareDepthTexture;
-		ID3D11ComputeShader* flareDepthShader = nullptr;
-		ID3D11Buffer* flareDepthCB = nullptr;
-		ID3D11ShaderResourceView* flareDepthBackup = nullptr;
-		ID3D11Texture2D* flareDepthCopyTexture = nullptr;
-		ID3D11ShaderResourceView* flareDepthCopySRV = nullptr;
-		REX::W32::DXGI_FORMAT flareDepthCopyFormat = REX::W32::DXGI_FORMAT_UNKNOWN;
-		std::uint32_t flareDepthCopyWidth = 0;
-		std::uint32_t flareDepthCopyHeight = 0;
-		ID3D11ShaderResourceView* EnsureFlareDepthCopy(REX::W32::ID3D11Device* a_device, REX::W32::ID3D11Texture2D* a_srcTexture);
-		bool flareValid = false;
-		std::uint32_t flareWidth = 0;
-		std::uint32_t flareHeight = 0;
+		std::unique_ptr<SharedTexture2D> xessOutputTexture;
 
 		static constexpr std::uint32_t kScaledTargetSpan = 101;
 		static constexpr std::uint32_t kHBAOMetaCount = 100;
@@ -182,64 +214,57 @@ namespace F4R_Upscaling
 		static constexpr std::uint32_t kProxyTargetMetaCount = 100;
 		static constexpr std::uint32_t kProxyLearnFrames = 30;
 		static constexpr std::array<std::uint32_t, kProxyTargetCount> kProxyTargets = {
-			LogicalRenderTarget::kGbufferNormal,
-			LogicalRenderTarget::kGbufferMetadata,
-			LogicalRenderTarget::kGbufferMaterial,
-			LogicalRenderTarget::kAmbientOcclusion,
-			LogicalRenderTarget::kGbufferEmissive,
-			LogicalRenderTarget::kDiffuseBufferA,
-			LogicalRenderTarget::kSpecularBufferA,
-			LogicalRenderTarget::kAmbientOcclusionHalf,
-			LogicalRenderTarget::kMain,
-			LogicalRenderTarget::kSSLRBlurV,
-			LogicalRenderTarget::kDiffuseBufferB,
-			LogicalRenderTarget::kSpecularBufferB,
-			LogicalRenderTarget::kMainTemp,
-			LogicalRenderTarget::kMotionVectors,
-			LogicalRenderTarget::kRefractionNormal,
-			LogicalRenderTarget::kUIDownscaled,
-			LogicalRenderTarget::kUIDownscaledComposite,
-			LogicalRenderTarget::kGbufferAlbedo,
-			LogicalRenderTarget::kSSLRRayStart,
-			LogicalRenderTarget::kSSLRSurfaceDepth,
-			LogicalRenderTarget::kSSLRRayResult,
-			LogicalRenderTarget::kLuminanceDownscale,
-			LogicalRenderTarget::kMainVerticalBlur,
-			LogicalRenderTarget::kHdrImagespaceAux,
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferNormal),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferEnvironment),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferAmbient),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kAmbientOcclusion),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferEmissive),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kDiffuseLight),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kDiffuseSpecular),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kAmbientOcclusionHalf),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kMainCopy),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kSSRBlurred1),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kDiffuseLightTiled),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kDiffuseSpecularTiled),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kMain),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferMotionVectors),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kRefractionNormals),
+			UnmappedRenderTargetID::kUIDownscaled,
+			UnmappedRenderTargetID::kUIDownscaledComposite,
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferAlbedoSpecular),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kSSRPrepass),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kSSRDepth),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kSSR),
+			UnmappedRenderTargetID::kLuminanceDownscale,
+			UnmappedRenderTargetID::kMainVerticalBlur,
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kMenuBackground),
 		};
-		static constexpr std::array<std::uint32_t, 4> kProxyCopyIn = {
-			LogicalRenderTarget::kRefractionNormal,
-			LogicalRenderTarget::kMainTemp,
-			LogicalRenderTarget::kMotionVectors,
-			LogicalRenderTarget::kHdrImagespaceAux,
-		};
-		static constexpr std::array<std::uint32_t, 1> kProxyMainTempOut = { LogicalRenderTarget::kMainTemp };
 		static constexpr std::array<std::uint32_t, 2> kProxyCompositeCopyOut = {
-			LogicalRenderTarget::kMainTemp,
-			LogicalRenderTarget::kMain,
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kMain),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kMainCopy),
 		};
 		static constexpr std::array<std::uint32_t, 12> kProxyCompositeCopyIn = {
-			LogicalRenderTarget::kGbufferNormal,
-			LogicalRenderTarget::kAmbientOcclusion,
-			LogicalRenderTarget::kGbufferMetadata,
-			LogicalRenderTarget::kGbufferMaterial,
-			LogicalRenderTarget::kGbufferEmissive,
-			LogicalRenderTarget::kDiffuseBufferA,
-			LogicalRenderTarget::kSpecularBufferA,
-			LogicalRenderTarget::kMain,
-			LogicalRenderTarget::kDiffuseBufferB,
-			LogicalRenderTarget::kSpecularBufferB,
-			LogicalRenderTarget::kAmbientOcclusionHalf,
-			LogicalRenderTarget::kGbufferAlbedo,
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferNormal),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kAmbientOcclusion),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferEnvironment),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferAmbient),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferEmissive),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kDiffuseLight),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kDiffuseSpecular),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kMainCopy),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kDiffuseLightTiled),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kDiffuseSpecularTiled),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kAmbientOcclusionHalf),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferAlbedoSpecular),
 		};
 		static constexpr std::array<std::uint32_t, 3> kProxySSLRCopyIn = {
-			LogicalRenderTarget::kGbufferNormal,
-			LogicalRenderTarget::kGbufferMetadata,
-			LogicalRenderTarget::kMain,
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferNormal),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferEnvironment),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kMainCopy),
 		};
 		static constexpr std::array<std::uint32_t, 2> kProxySSLRCopyOut = {
-			LogicalRenderTarget::kSSLRRayResult,
-			LogicalRenderTarget::kSSLRBlurV,
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kSSR),
+			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kSSRBlurred1),
 		};
 
 		std::array<RE::BSGraphics::RenderTarget, kProxyTargetCount> savedScaledTargets{};
@@ -296,8 +321,6 @@ namespace F4R_Upscaling
 
 	private:
 		void RestoreHBAOState();
-		bool PushFullExtentDepth();
-		void PopFullExtentDepth();
 		void ReleaseProxyTargets();
 		void ReleasePooledSSLRTexture();
 
@@ -307,8 +330,6 @@ namespace F4R_Upscaling
 		bool settingsIniHasTime = false;
 		bool fxaaStateSaved = false;
 		bool fxaaOriginalActive = false;
-		bool taaFlagSaved = false;
-		bool taaFlagOriginal = false;
 		bool resourcesCreated = false;
 		std::uint32_t cachedWidth = 0;
 		std::uint32_t cachedHeight = 0;

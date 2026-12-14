@@ -27,8 +27,10 @@ namespace F4R_Upscaling
 			DXGI_FORMAT backBufferFormat,
 			bool hdrInput);
 
-		void Apply(
+		ID3D11Resource* Apply(
 			ID3D11Texture2D* texture,
+			ID3D11Resource* depthResource,
+			ID3D11Resource* motionVectorResource,
 			float jitterX,
 			float jitterY,
 			std::uint32_t renderWidth,

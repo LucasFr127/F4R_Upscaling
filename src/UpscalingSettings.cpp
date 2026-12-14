@@ -40,10 +40,6 @@ settings.qualityScale = std::clamp(config.GetFloat("Settings", "fQualityScale", 
 
 		settings.anisotropicMipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBias", settings.anisotropicMipBias), -2.0f, 0.0f);
 
-settings.bPipboyMenu = config.GetBool("Settings", "bPipboyMenu", settings.bPipboyMenu);
-settings.bExamineMenu = config.GetBool("Settings", "bExamineMenu", settings.bExamineMenu);
-settings.bPauseMenu = config.GetBool("Settings", "bPauseMenu", settings.bPauseMenu);
-
 if constexpr (kHasDLSS) {
 		settings.enableReflex = config.GetBool("Settings", "bEnableReflex", settings.enableReflex);
 		settings.reflexBoost = config.GetBool("Settings", "bReflexBoost", settings.reflexBoost);
@@ -60,29 +56,25 @@ if constexpr (kHasDLSS) {
 		std::string_view qname = detail::QualityName(settings.qualityMode);
 
 		if (settings.method == Method::Off) {
-			F4R_Upscaling::g_logger->LogInformation("Settings loaded: method=Off PipboyMenu={} ExamineMenu={} PauseMenu={}",
-				settings.bPipboyMenu, settings.bExamineMenu, settings.bPauseMenu);
+			F4R_Upscaling::g_logger->LogInformation("Settings loaded: method=Off");
 		}
 		else {
 			if constexpr (kHasDLSS) {
 				if (settings.method == Method::DLSS) {
-					F4R_Upscaling::g_logger->LogInformation("Settings loaded: method={} mode={} dlssPreset={} sharpness={} reflex={} mipBias={} PipboyMenu={} ExamineMenu={} PauseMenu={}",
+					F4R_Upscaling::g_logger->LogInformation("Settings loaded: method={} mode={} dlssPreset={} sharpness={} reflex={} mipBias={}",
 						methodName, qname,
 						detail::kDLSSPresetLetters.at(static_cast<std::size_t>(settings.dlssPreset)),
 						settings.sharpness, settings.enableReflex ? "enabled" : "disabled",
-						settings.anisotropicMipBias,
-						settings.bPipboyMenu, settings.bExamineMenu, settings.bPauseMenu);
+						settings.anisotropicMipBias);
 				} else {
-					F4R_Upscaling::g_logger->LogInformation("Settings loaded: method={} mode={} sharpness={} reflex={} mipBias={} PipboyMenu={} ExamineMenu={} PauseMenu={}",
+					F4R_Upscaling::g_logger->LogInformation("Settings loaded: method={} mode={} sharpness={} reflex={} mipBias={}",
 						methodName, qname, settings.sharpness, settings.enableReflex ? "enabled" : "disabled",
-						settings.anisotropicMipBias,
-						settings.bPipboyMenu, settings.bExamineMenu, settings.bPauseMenu);
+						settings.anisotropicMipBias);
 				}
 			}
 			else {
-				F4R_Upscaling::g_logger->LogInformation("Settings loaded: method={} mode={} sharpness={} mipBias={} PipboyMenu={} ExamineMenu={} PauseMenu={}",
-					methodName, qname, settings.sharpness, settings.anisotropicMipBias,
-					settings.bPipboyMenu, settings.bExamineMenu, settings.bPauseMenu);
+				F4R_Upscaling::g_logger->LogInformation("Settings loaded: method={} mode={} sharpness={} mipBias={}",
+					methodName, qname, settings.sharpness, settings.anisotropicMipBias);
 			}
 		}
 
@@ -165,9 +157,6 @@ if constexpr (kBackendCount > 1) {
 		bool reflexChanged = false;
 		bool mipBiasChanged = false;
 		bool scalesChanged = false;
-		bool pipboyMenuChanged = false;
-		bool examineMenuChanged = false;
-		bool pauseMenuChanged = false;
 		std::string reflexDesc;
 		std::string scalesDesc;
 
@@ -250,16 +239,6 @@ const float mipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBia
 			samplerCacheValid = false;
 		}
 
-		const bool pipboyMenu = config.GetBool("Settings", "bPipboyMenu", settings.bPipboyMenu);
-		const bool examineMenu = config.GetBool("Settings", "bExamineMenu", settings.bExamineMenu);
-		const bool pauseMenu = config.GetBool("Settings", "bPauseMenu", settings.bPauseMenu);
-		pipboyMenuChanged = (pipboyMenu != settings.bPipboyMenu);
-		examineMenuChanged = (examineMenu != settings.bExamineMenu);
-		pauseMenuChanged = (pauseMenu != settings.bPauseMenu);
-		settings.bPipboyMenu = pipboyMenu;
-		settings.bExamineMenu = examineMenu;
-		settings.bPauseMenu = pauseMenu;
-
 		if (qualityChanged || sharpnessChanged || reflexChanged || mipBiasChanged || scalesChanged) {
 			std::string line = "Settings updated:";
 			if (qualityChanged) {
@@ -291,14 +270,6 @@ const float mipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBia
 			}
 			F4R_Upscaling::g_logger->LogInformation("{}", line);
 		}
-
-		if (pipboyMenuChanged || examineMenuChanged || pauseMenuChanged) {
-			std::string line = "Settings updated:";
-			if (pipboyMenuChanged)  line += settings.bPipboyMenu  ? " PipboyMenu=true"  : " PipboyMenu=false";
-			if (examineMenuChanged) line += settings.bExamineMenu ? " ExamineMenu=true" : " ExamineMenu=false";
-			if (pauseMenuChanged)   line += settings.bPauseMenu   ? " PauseMenu=true"   : " PauseMenu=false";
-			F4R_Upscaling::g_logger->LogInformation("{}", line);
-		}
 	}
 
 	void Upscaling::RequestReset()
@@ -319,16 +290,21 @@ const float mipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBia
 				imageSpaceManager->effectList[0x11]->isActive = false;
 			}
 		}
+	}
 
-		if (upsclEnabled) {
-			auto enableTAAReloc = IsAE() || IsNG() ? REL::Relocation<std::uintptr_t>{ REL::Id<>{ 0x294512 } } : REL::Relocation<std::uintptr_t>{ REL::Id<>{ 0x70681 } };
-			auto* taaFlag = reinterpret_cast<bool*>(enableTAAReloc.GetAddress());
-			if (!taaFlagSaved) {
-				taaFlagOriginal = *taaFlag;
-				taaFlagSaved = true;
-			}
-			*taaFlag = true;
+	bool Upscaling::IsStartupGuardPassed() const noexcept
+	{
+		return startupFrameGuard >= 5;
+	}
+
+	void Upscaling::ConfigureTemporalState()
+	{
+		auto* state = RE::BSGraphics::State::GetSingleton();
+		if (!state) {
+			return;
 		}
+		const bool enabled = upsclEnabled && settings.method != Method::Off;
+		state->SetTAAState(enabled ? RE::BSGraphics::TAA_STATE::Enabled : RE::BSGraphics::TAA_STATE::Disabled);
 	}
 
 	void Upscaling::RestoreAASettings()
@@ -338,18 +314,12 @@ const float mipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBia
 			imageSpaceManager->effectList[0x11]->isActive = fxaaOriginalActive;
 			fxaaStateSaved = false;
 		}
-
-		if (taaFlagSaved) {
-			auto enableTAAReloc = IsAE() || IsNG() ? REL::Relocation<std::uintptr_t>{ REL::Id<>{ 0x294512 } } : REL::Relocation<std::uintptr_t>{ REL::Id<>{ 0x70681 } };
-			*reinterpret_cast<bool*>(enableTAAReloc.GetAddress()) = taaFlagOriginal;
-			taaFlagSaved = false;
-		}
 	}
 
 	void Upscaling::ReturnToVanilla()
 	{
 		auto& rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
-		SetGlobalDynamicRatio(rtMgr, 1.0f, 1.0f);
+		rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
 
 		auto& state = *RE::BSGraphics::State::GetSingleton();
 		state.offsetX = 0.0f;
@@ -358,10 +328,12 @@ const float mipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBia
 		samplerBiasActive = false;
 		samplerCacheValid = false;
 
-		InvalidateFlareDepth();
 		ReleaseHBAOCache();
 		ReleaseScaledTargets();
 		RestoreAASettings();
+
+		state.SetTAAState(RE::BSGraphics::TAA_STATE::Enabled);
+		providerOutputLatched = false;
 
 		currentScale = 1.0f;
 		wasUpsclEnabled = false;

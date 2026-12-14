@@ -15,10 +15,9 @@ namespace F4R_Upscaling
 		if (scaledTargetsOverridden) {
 			auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
 			auto& rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
-			const auto* targetIDs = GetRenderTargetIDs(rtMgr);
-			if (rendererData && targetIDs) {
+			if (rendererData) {
 				for (std::uint32_t i = 0; i < kProxyTargetCount; ++i) {
-					const std::uint32_t slot = targetIDs[kProxyTargets[i]];
+					const std::uint32_t slot = ResolveRenderTargetID(kProxyTargets[i]);
 					if (slot >= rendererData->renderTargets.size()) {
 						continue;
 					}
@@ -33,7 +32,7 @@ namespace F4R_Upscaling
 				for (std::uint32_t i = 0; i < kProxyTargetMetaCount; ++i) {
 					rtMgr.renderTargetDataArray[i] = savedRenderTargetMeta[i];
 				}
-				GetSetUseDynViewportAsDefault()(&rtMgr, savedUseDynViewportAsDefault);
+				SetDynamicViewportDefault(rtMgr, savedUseDynViewportAsDefault);
 			}
 			scaledTargetsOverridden = false;
 		}
@@ -98,12 +97,10 @@ namespace F4R_Upscaling
 		}
 
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
-		auto& rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
 		auto& state = *RE::BSGraphics::State::GetSingleton();
 		auto* device = GetRenderer();
 		auto* ctx = GetImmediateContext();
-		const auto* targetIDs = GetRenderTargetIDs(rtMgr);
-		if (!rendererData || !device || !targetIDs) {
+		if (!rendererData || !device) {
 			return;
 		}
 
@@ -114,7 +111,7 @@ namespace F4R_Upscaling
 		ReleaseScaledTargets();
 
 		for (std::uint32_t i = 0; i < kProxyTargetCount; ++i) {
-			const std::uint32_t slot = targetIDs[kProxyTargets[i]];
+			const std::uint32_t slot = ResolveRenderTargetID(kProxyTargets[i]);
 			if (slot >= rendererData->renderTargets.size()) {
 				ReleaseScaledTargets();
 				return;
@@ -187,7 +184,7 @@ namespace F4R_Upscaling
 
 		if (ctx) {
 			static const std::array<float, 4> kClearZero = { 0.0f, 0.0f, 0.0f, 0.0f };
-			const std::uint32_t slot = targetIDs[LogicalRenderTarget::kMain];
+			const std::uint32_t slot = ResolveRenderTargetID(RE::BSGraphics::RenderTargetID::kMain);
 			if (slot < rendererData->renderTargets.size()) {
 				auto* rtv = reinterpret_cast<ID3D11RenderTargetView*>(rendererData->renderTargets[slot].rtView);
 				if (rtv) {

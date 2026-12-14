@@ -351,10 +351,10 @@ namespace F4R_Upscaling
 		return true;
 	}
 
-	void XeSS::Execute(
-		SharedTexture2D* a_color,
-		SharedTexture2D* a_motionVectors,
-		SharedTexture2D* a_depth,
+	bool XeSS::Execute(
+		ID3D11Resource* a_color,
+		ID3D11Resource* a_motionVectors,
+		ID3D11Resource* a_depth,
 		SharedTexture2D* a_output,
 		float a_jitterX,
 		float a_jitterY,
@@ -363,19 +363,26 @@ namespace F4R_Upscaling
 		std::uint32_t a_resetHistory)
 	{
 		if (!initialized || !a_color || !a_motionVectors || !a_output) {
-			return;
+			return false;
 		}
-		if (!a_color->resource12 || !a_motionVectors->resource12 || !a_output->resource12) {
-			return;
+		if (!a_output->resource12) {
+			return false;
 		}
 		if (!device || !commandQueue || !context4 || !d3d11Fence || !fence) {
-			return;
+			return false;
 		}
 		if (!commandAllocators[0] || !commandAllocators[1] || !commandLists[0] || !commandLists[1]) {
-			return;
+			return false;
 		}
 		if (!xessD3D12Execute) {
-			return;
+			return false;
+		}
+
+		ID3D12Resource* colorResource = AcquireSharedInput(0, a_color);
+		ID3D12Resource* motionResource = AcquireSharedInput(1, a_motionVectors);
+		ID3D12Resource* depthResource = a_depth ? AcquireSharedInput(2, a_depth) : nullptr;
+		if (!colorResource || !motionResource) {
+			return false;
 		}
 
 		if (xessSetVelocityScale) {
@@ -405,17 +412,17 @@ namespace F4R_Upscaling
 		allocator->Reset();
 		list->Reset(allocator, nullptr);
 
-		XeSSResourceBarrier(list, a_color->resource12, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-		XeSSResourceBarrier(list, a_motionVectors->resource12, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-		if (a_depth && a_depth->resource12) {
-			XeSSResourceBarrier(list, a_depth->resource12, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		XeSSResourceBarrier(list, colorResource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		XeSSResourceBarrier(list, motionResource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+		if (depthResource) {
+			XeSSResourceBarrier(list, depthResource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
 		}
 		XeSSResourceBarrier(list, a_output->resource12, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
 		xess_d3d12_execute_params_t exec{};
-		exec.pColorTexture = a_color->resource12;
-		exec.pVelocityTexture = a_motionVectors->resource12;
-		exec.pDepthTexture = (a_depth && a_depth->resource12) ? a_depth->resource12 : nullptr;
+		exec.pColorTexture = colorResource;
+		exec.pVelocityTexture = motionResource;
+		exec.pDepthTexture = depthResource;
 		exec.pExposureScaleTexture = nullptr;
 		exec.pResponsivePixelMaskTexture = nullptr;
 		exec.pOutputTexture = a_output->resource12;
@@ -428,21 +435,21 @@ namespace F4R_Upscaling
 		exec.pDescriptorHeap = nullptr;
 		exec.descriptorHeapOffset = 0;
 
-		xess_result_t r = xessD3D12Execute(context, list, &exec);
-		if (r != XESS_RESULT_SUCCESS) {
+		const xess_result_t result = xessD3D12Execute(context, list, &exec);
+		if (result != XESS_RESULT_SUCCESS) {
 			static bool executeLogged = false;
 			if (!executeLogged) {
 				executeLogged = true;
-				F4R_Upscaling::g_logger->LogError("xessD3D12Execute failed ({})", XeSSResultToString(r));
+				F4R_Upscaling::g_logger->LogError("xessD3D12Execute failed ({})", XeSSResultToString(result));
 			}
 		}
 
 		XeSSResourceBarrier(list, a_output->resource12, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
-		if (a_depth && a_depth->resource12) {
-			XeSSResourceBarrier(list, a_depth->resource12, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
+		if (depthResource) {
+			XeSSResourceBarrier(list, depthResource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
 		}
-		XeSSResourceBarrier(list, a_motionVectors->resource12, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
-		XeSSResourceBarrier(list, a_color->resource12, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
+		XeSSResourceBarrier(list, motionResource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
+		XeSSResourceBarrier(list, colorResource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
 
 		list->Close();
 
@@ -453,10 +460,72 @@ namespace F4R_Upscaling
 		context4->Wait(d3d11Fence, fenceValue);
 		allocatorFenceValue[idx] = fenceValue;
 		fenceValue++;
+
+		return result == XESS_RESULT_SUCCESS;
+	}
+
+	ID3D12Resource* XeSS::AcquireSharedInput(std::uint32_t a_slot, ID3D11Resource* a_source)
+	{
+		if (!a_source) {
+			return nullptr;
+		}
+		auto& input = sharedInputs[a_slot];
+		if (input.source == a_source && input.resource12) {
+			return input.resource12;
+		}
+		SafeRelease(input.resource12);
+		SafeRelease(input.source);
+
+		IDXGIResource1* dxgiResource = nullptr;
+		if (FAILED(a_source->QueryInterface(IID_PPV_ARGS(&dxgiResource))) || !dxgiResource) {
+			static bool interfaceLogged = false;
+			if (!interfaceLogged) {
+				interfaceLogged = true;
+				F4R_Upscaling::g_logger->LogWarning("XeSS: shared input is not a DXGI resource");
+			}
+			return nullptr;
+		}
+
+		HANDLE sharedHandle = nullptr;
+		HRESULT hr = dxgiResource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &sharedHandle);
+		dxgiResource->Release();
+		if (FAILED(hr)) {
+			static bool handleLogged = false;
+			if (!handleLogged) {
+				handleLogged = true;
+				F4R_Upscaling::g_logger->LogWarning("XeSS: CreateSharedHandle(input) failed hr=0x{:x}", static_cast<std::uint32_t>(hr));
+			}
+			return nullptr;
+		}
+
+		hr = device->OpenSharedHandle(sharedHandle, IID_PPV_ARGS(&input.resource12));
+		Platform::CloseNativeHandle(sharedHandle);
+		if (FAILED(hr) || !input.resource12) {
+			static bool openLogged = false;
+			if (!openLogged) {
+				openLogged = true;
+				F4R_Upscaling::g_logger->LogWarning("XeSS: OpenSharedHandle(input) failed hr=0x{:x}", static_cast<std::uint32_t>(hr));
+			}
+			input.resource12 = nullptr;
+			return nullptr;
+		}
+
+		a_source->AddRef();
+		input.source = a_source;
+		return input.resource12;
+	}
+
+	void XeSS::ReleaseSharedInputs()
+	{
+		for (auto& input : sharedInputs) {
+			SafeRelease(input.resource12);
+			SafeRelease(input.source);
+		}
 	}
 
 	void XeSS::TeardownD3D12()
 	{
+		ReleaseSharedInputs();
 		fenceEvent.Close();
 		SafeRelease(d3d11Fence);
 		SafeRelease(fence);

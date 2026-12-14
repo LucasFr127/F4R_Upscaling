@@ -132,7 +132,6 @@ namespace
 			}
 			case F4SE::MessagingInterface::MessageType::PostLoadGame:
 			case F4SE::MessagingInterface::MessageType::NewGame: {
-				F4R_Upscaling::Upscaling::GetSingleton().InvalidateFlareDepth();
 				F4R_Upscaling::Upscaling::GetSingleton().RequestReset();
 				break;
 			}

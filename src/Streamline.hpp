@@ -60,11 +60,14 @@ namespace F4R_Upscaling
 
 		void UpdateConstants(float a_jitterX, float a_jitterY);
 
-		void Evaluate(
+		bool Evaluate(
 			ID3D11Resource* a_colorResource,
 			ID3D11ShaderResourceView* a_colorSRV,
 			ID3D11Resource* a_colorOutResource,
 			ID3D11Resource* a_motionVectorsResource,
+			ID3D11Resource* a_depthResource,
+			ID3D11Resource* a_transparencyResource,
+			ID3D11Resource* a_reactiveResource,
 			float a_jitterX,
 			float a_jitterY,
 			std::uint32_t a_renderWidth,

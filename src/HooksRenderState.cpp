@@ -13,12 +13,14 @@ namespace
 
 	void Hook_PreRender_UpdateUpscState(RenderTargetManager* a_this, void* a_p2, void* a_p3, void* a_p4, void* a_p5)
 	{
+		auto& up = Upscaling::GetSingleton();
+
 		WorldTransformFix::Update();
 
-		EnsureFullScreenBlurHook();
+		up.ReleaseHeldChainTriangle();
 
 		g_originalPreRender_UpdateUpscState(a_this, a_p2, a_p3, a_p4, a_p5);
-		Upscaling::GetSingleton().Update();
+		up.Update();
 	}
 
 	using PostRender_UpscThenRestoreFullResFunc = void(RenderTargetManager*, bool);
@@ -30,15 +32,10 @@ namespace
 
 		auto& up = Upscaling::GetSingleton();
 		up.seamVisited = true;
-		up.Apply();
 
-		if (up.upsclEnabled && up.currentScale < 0.999f) {
-			up.BuildFlareDepth(*a_this);
-		}
-
-		up.savedWidthRatio = GetDynWidthRatio(*a_this);
-		up.savedHeightRatio = GetDynHeightRatio(*a_this);
-		SetGlobalDynamicRatio(*a_this, 1.0f, 1.0f);
+		up.savedWidthRatio = GetDynamicWidthRatio(*a_this);
+		up.savedHeightRatio = GetDynamicHeightRatio(*a_this);
+		a_this->SetDynamicResolutionState(1.0f, 1.0f, false);
 		GetSetCurrentViewportDefault()(a_this);
 	}
 

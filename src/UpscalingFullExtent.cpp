@@ -52,18 +52,16 @@ namespace F4R_Upscaling
 		}
 
 		auto* depthSRV = reinterpret_cast<ID3D11ShaderResourceView*>(
-			rendererData->depthStencilTargets[DepthStencil::kMain].srViewDepth);
+			rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)].srViewDepth);
 		if (!depthSRV) {
 			return false;
 		}
 
-		auto& rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
-		const auto* targetIDs = GetRenderTargetIDs(rtMgr);
 		ID3D11UnorderedAccessView* linearDepthUAV = nullptr;
 		std::uint32_t linearScreenW = screenW;
 		std::uint32_t linearScreenH = screenH;
-		if (targetIDs) {
-			const std::uint32_t linearSlot = targetIDs[LogicalRenderTarget::kSAOCameraZ];
+		{
+			const std::uint32_t linearSlot = ResolveRenderTargetID(RE::BSGraphics::RenderTargetID::kSAOCameraZ);
 			if (linearSlot < rendererData->renderTargets.size()) {
 				linearDepthUAV = reinterpret_cast<ID3D11UnorderedAccessView*>(
 					rendererData->renderTargets[linearSlot].uaView);
@@ -140,7 +138,7 @@ namespace F4R_Upscaling
 		}
 		depthOverrideBackup = depthSRV;
 		depthOverrideBackup->AddRef();
-		rendererData->depthStencilTargets[DepthStencil::kMain].srViewDepth =
+		rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)].srViewDepth =
 			reinterpret_cast<REX::W32::ID3D11ShaderResourceView*>(depthOverrideTexture->srv);
 		return true;
 	}
@@ -152,7 +150,7 @@ namespace F4R_Upscaling
 		}
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
 		if (rendererData) {
-			rendererData->depthStencilTargets[DepthStencil::kMain].srViewDepth =
+			rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)].srViewDepth =
 				reinterpret_cast<REX::W32::ID3D11ShaderResourceView*>(depthOverrideBackup);
 		}
 		depthOverrideBackup->Release();
@@ -172,13 +170,12 @@ namespace F4R_Upscaling
 		auto& a_rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
 		auto* ctx = GetImmediateContext();
-		const auto* targetIDs = GetRenderTargetIDs(a_rtMgr);
-		if (!rendererData || !ctx || !targetIDs) {
+		if (!rendererData || !ctx) {
 			return false;
 		}
 
 		for (std::uint32_t i = 0; i < kProxyTargetCount; ++i) {
-			const std::uint32_t slot = targetIDs[kProxyTargets[i]];
+			const std::uint32_t slot = ResolveRenderTargetID(kProxyTargets[i]);
 			if (slot >= rendererData->renderTargets.size()) {
 				return false;
 			}
@@ -260,7 +257,7 @@ namespace F4R_Upscaling
 			boundSRVs[slot]->Release();
 		}
 
-		savedUseDynViewportAsDefault = GetUseDynViewportAsDefault(a_rtMgr);
+		savedUseDynViewportAsDefault = IsDynamicViewportDefault(a_rtMgr);
 		ApplyFullExtentOverride();
 		scaledTargetsOverridden = true;
 		activeProxyPass = a_pass;
@@ -282,13 +279,12 @@ namespace F4R_Upscaling
 	{
 		auto& a_rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
-		const auto* targetIDs = GetRenderTargetIDs(a_rtMgr);
-		if (!rendererData || !targetIDs) {
+		if (!rendererData) {
 			return;
 		}
 
 		for (std::uint32_t i = 0; i < kProxyTargetCount; ++i) {
-			const std::uint32_t slot = targetIDs[kProxyTargets[i]];
+			const std::uint32_t slot = ResolveRenderTargetID(kProxyTargets[i]);
 			if (slot >= rendererData->renderTargets.size()) {
 				continue;
 			}
@@ -303,8 +299,8 @@ namespace F4R_Upscaling
 				static_cast<float>(savedRenderTargetMeta[i].height) * scaledTargetHeightRatio);
 		}
 
-		SetGlobalDynamicRatio(a_rtMgr, 1.0f, 1.0f);
-		GetSetUseDynViewportAsDefault()(&a_rtMgr, false);
+		a_rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
+		SetDynamicViewportDefault(a_rtMgr, false);
 		GetSetCurrentViewportDefault()(&a_rtMgr);
 	}
 
@@ -388,7 +384,6 @@ namespace F4R_Upscaling
 		}
 		auto& a_rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
 		auto* ctx = GetImmediateContext();
-		const auto* targetIDs = GetRenderTargetIDs(a_rtMgr);
 
 		PopFullExtentDepth();
 
@@ -431,9 +426,9 @@ namespace F4R_Upscaling
 		}
 
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
-		if (rendererData && targetIDs) {
+		if (rendererData) {
 			for (std::uint32_t i = 0; i < kProxyTargetCount; ++i) {
-				const std::uint32_t slot = targetIDs[kProxyTargets[i]];
+				const std::uint32_t slot = ResolveRenderTargetID(kProxyTargets[i]);
 				if (slot >= rendererData->renderTargets.size()) {
 					continue;
 				}
@@ -454,8 +449,8 @@ namespace F4R_Upscaling
 			}
 		}
 
-		SetGlobalDynamicRatio(a_rtMgr, scaledTargetWidthRatio, scaledTargetHeightRatio);
-		GetSetUseDynViewportAsDefault()(&a_rtMgr, savedUseDynViewportAsDefault);
+		a_rtMgr.SetDynamicResolutionState(scaledTargetWidthRatio, scaledTargetHeightRatio, scaledTargetWidthRatio != 1.0f || scaledTargetHeightRatio != 1.0f);
+		SetDynamicViewportDefault(a_rtMgr, savedUseDynViewportAsDefault);
 		GetSetCurrentViewportDefault()(&a_rtMgr);
 
 		if (ctx) {

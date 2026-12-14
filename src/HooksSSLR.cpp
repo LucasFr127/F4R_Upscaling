@@ -12,7 +12,7 @@ namespace
 
 	void Hook_SSLR_SetRayStart(RE::BSGraphics::RenderTargetManager* a_this, std::int32_t a_slot, std::int32_t a_logicalID, RE::BSGraphics::SetRenderTargetMode a_mode)
 	{
-		if (a_slot == 0 && a_logicalID == LogicalRenderTarget::kSSLRRayStart) {
+		if (a_slot == 0 && a_logicalID == static_cast<std::int32_t>(RE::BSGraphics::RenderTargetID::kSSRPrepass)) {
 			Upscaling::GetSingleton().BeginSSLRPass();
 		}
 		g_originalSSLR_SetCurrentRenderTarget(a_this, a_slot, a_logicalID, a_mode);
@@ -24,7 +24,7 @@ namespace
 	void Hook_SSLR_AcquireBlurH(RE::BSGraphics::RenderTargetManager* a_this, std::int32_t a_logicalID)
 	{
 		g_originalSSLR_AcquireRenderTarget(a_this, a_logicalID);
-		if (a_logicalID == LogicalRenderTarget::kSSLRBlurH) {
+		if (a_logicalID == static_cast<std::int32_t>(RE::BSGraphics::RenderTargetID::kSSRBlurred0)) {
 			Upscaling::GetSingleton().AcquirePooledSSLRProxy();
 		}
 	}
@@ -35,7 +35,7 @@ namespace
 	void Hook_SSLR_ReleaseBlurH(RE::BSGraphics::RenderTargetManager* a_this, std::int32_t a_logicalID)
 	{
 		auto& up = Upscaling::GetSingleton();
-		if (a_logicalID == LogicalRenderTarget::kSSLRBlurH) {
+		if (a_logicalID == static_cast<std::int32_t>(RE::BSGraphics::RenderTargetID::kSSRBlurred0)) {
 			up.ReleasePooledSSLRProxy();
 			up.EndSSLRPass();
 		}

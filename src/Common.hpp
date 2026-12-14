@@ -83,93 +83,63 @@ namespace F4R_Upscaling
 		}
 	}
 
-	inline float& GetDynWidthRatio(RE::BSGraphics::RenderTargetManager& a_rtMgr)
+	constexpr std::uint32_t ToRenderTargetIndex(RE::BSGraphics::RenderTargetID a_id) noexcept
 	{
-		static constexpr std::ptrdiff_t OG_OFFSET = 0xF88;
-		static constexpr std::ptrdiff_t AE_OFFSET = 0xFB8;
-		std::ptrdiff_t off = (IsAE() || IsNG()) ? AE_OFFSET : OG_OFFSET;
-		return *reinterpret_cast<float*>(reinterpret_cast<std::uint8_t*>(&a_rtMgr) + off);
+		return static_cast<std::uint32_t>(a_id);
 	}
 
-	inline float& GetDynHeightRatio(RE::BSGraphics::RenderTargetManager& a_rtMgr)
+	inline std::uint32_t ResolveRenderTargetID(RE::BSGraphics::RenderTargetID a_id)
 	{
-		static constexpr std::ptrdiff_t OG_OFFSET = 0xF8C;
-		static constexpr std::ptrdiff_t AE_OFFSET = 0xFBC;
-		std::ptrdiff_t off = (IsAE() || IsNG()) ? AE_OFFSET : OG_OFFSET;
-		return *reinterpret_cast<float*>(reinterpret_cast<std::uint8_t*>(&a_rtMgr) + off);
+		auto* manager = RE::BSGraphics::RenderTargetManager::GetSingleton();
+		return manager ? manager->GetRenderTargetPlatformID(static_cast<std::size_t>(a_id)) : 0;
 	}
 
-	inline bool& GetDynResActivated(RE::BSGraphics::RenderTargetManager& a_rtMgr)
+	inline std::uint32_t ResolveRenderTargetID(std::uint32_t a_logicalID)
 	{
-		static constexpr std::ptrdiff_t OG_OFFSET = 0xFA8;
-		static constexpr std::ptrdiff_t AE_OFFSET = 0xFE5;
-		std::ptrdiff_t off = (IsAE() || IsNG()) ? AE_OFFSET : OG_OFFSET;
-		return *reinterpret_cast<bool*>(reinterpret_cast<std::uint8_t*>(&a_rtMgr) + off);
+		auto* manager = RE::BSGraphics::RenderTargetManager::GetSingleton();
+		return manager ? manager->GetRenderTargetPlatformID(a_logicalID) : 0;
 	}
 
-	inline bool& GetUseDynViewportAsDefault(RE::BSGraphics::RenderTargetManager& a_rtMgr)
+	inline std::uint32_t ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID a_id)
 	{
-		static constexpr std::ptrdiff_t OG_OFFSET = 0xFA7;
-		static constexpr std::ptrdiff_t AE_OFFSET = 0xFE4;
-		std::ptrdiff_t off = (IsAE() || IsNG()) ? AE_OFFSET : OG_OFFSET;
-		return *reinterpret_cast<bool*>(reinterpret_cast<std::uint8_t*>(&a_rtMgr) + off);
+		auto* manager = RE::BSGraphics::RenderTargetManager::GetSingleton();
+		return manager ? manager->GetDepthStencilTargetPlatformID(static_cast<std::size_t>(a_id)) : 0;
 	}
 
-	inline const std::uint32_t* GetRenderTargetIDs(RE::BSGraphics::RenderTargetManager& a_rtMgr)
+	inline float GetDynamicWidthRatio(RE::BSGraphics::RenderTargetManager& a_rtMgr)
 	{
-		static constexpr std::ptrdiff_t OG_OFFSET = 0xDC4;
-		static constexpr std::ptrdiff_t AE_OFFSET = 0xDF4;
-		std::ptrdiff_t off = (IsAE() || IsNG()) ? AE_OFFSET : OG_OFFSET;
-		return reinterpret_cast<const std::uint32_t*>(reinterpret_cast<std::uint8_t*>(&a_rtMgr) + off);
+		return a_rtMgr.GetDynamicWidthRatio();
 	}
 
-	inline void SetGlobalDynamicRatio(RE::BSGraphics::RenderTargetManager& a_rtMgr, float a_widthRatio, float a_heightRatio)
+	inline float GetDynamicHeightRatio(RE::BSGraphics::RenderTargetManager& a_rtMgr)
 	{
-		GetDynWidthRatio(a_rtMgr) = a_widthRatio;
-		GetDynHeightRatio(a_rtMgr) = a_heightRatio;
-		GetDynResActivated(a_rtMgr) = (a_widthRatio != 1.0f || a_heightRatio != 1.0f);
+		return a_rtMgr.GetDynamicHeightRatio();
 	}
 
-	namespace LogicalRenderTarget
+	inline bool IsDynamicResolutionActivated(RE::BSGraphics::RenderTargetManager& a_rtMgr)
 	{
-		enum : std::uint32_t
-		{
-			kMainTemp = 1,
-			kMain = 2,
-			kSSLRRayStart = 4,
-			kSSLRRayResult = 5,
-			kSSLRBlurH = 6,
-			kSSLRBlurV = 7,
-			kSSLRSurfaceDepth = 8,
-			kRefractionNormal = 14,
-			kHdrImagespaceAux = 15,
-			kUIDownscaled = 24,
-			kUIDownscaledComposite = 25,
-			kGbufferAlbedo = 26,
-			kGbufferNormal = 27,
-			kGbufferMetadata = 29,
-			kGbufferMaterial = 30,
-			kGbufferEmissive = 31,
-			kMotionVectors = 32,
-			kDiffuseBufferA = 33,
-			kSpecularBufferA = 34,
-			kDiffuseBufferB = 35,
-			kSpecularBufferB = 36,
-			kAmbientOcclusion = 37,
-			kAmbientOcclusionHalf = 39,
-			kSAOCameraZ = 40,
-			kMainVerticalBlur = 68,
-			kLuminanceDownscale = 70
-		};
+		return a_rtMgr.IsDynamicResolutionCurrentlyActivated();
 	}
 
-	using SetUseDynViewportAsDefaultFunc = void(RE::BSGraphics::RenderTargetManager*, bool);
-
-	inline SetUseDynViewportAsDefaultFunc* GetSetUseDynViewportAsDefault()
+	inline bool IsDynamicViewportDefault(RE::BSGraphics::RenderTargetManager& a_rtMgr)
 	{
-		const std::uintptr_t id = IsOG() ? 676851ull : 2277194ull;
-		return reinterpret_cast<SetUseDynViewportAsDefaultFunc*>(
-			REL::Relocation{ REL::Id<>{ id } }.GetAddress());
+		return a_rtMgr.IsUsingDynamicResolutionViewportAsDefaultViewport();
+	}
+
+	inline void SetDynamicViewportDefault(RE::BSGraphics::RenderTargetManager& a_rtMgr, bool a_useDynamicViewport)
+	{
+		a_rtMgr.SetUseDynamicResolutionViewportAsDefaultViewport(a_useDynamicViewport);
+	}
+
+	namespace UnmappedRenderTargetID
+	{
+		inline constexpr std::uint32_t kUIDownscaled = 24;
+		inline constexpr std::uint32_t kUIDownscaledComposite = 25;
+		inline constexpr std::uint32_t kMainVerticalBlur = 68;
+		inline constexpr std::uint32_t kLuminanceDownscale = 70;
+
+		static_assert(kUIDownscaled == 24 && kUIDownscaledComposite == 25 &&
+					  kMainVerticalBlur == 68 && kLuminanceDownscale == 70);
 	}
 
 	using SetCurrentViewportDefaultFunc = void(RE::BSGraphics::RenderTargetManager*);
@@ -181,26 +151,10 @@ namespace F4R_Upscaling
 			REL::Relocation{ REL::Id<>{ id } }.GetAddress());
 	}
 
-	namespace RenderTarget
+	namespace HBAOPlatformSlot
 	{
-		enum : std::uint32_t
-		{
-			kFrameBuffer = 0,
-			kMainTemp = 4,
-			kGbufferNormal = 20,
-			kSSAOFinal = 25,
-			kMotionVectors = 29,
-			kPipboyTarget = 60,
-			kPipboyTargetSwap = 61
-		};
-	}
-
-	namespace DepthStencil
-	{
-		enum : std::uint32_t
-		{
-			kMain = 2
-		};
+		inline constexpr std::uint32_t kGbufferNormal = 20;
+		inline constexpr std::uint32_t kSSAOFinal = 25;
 	}
 
 	enum class Method : std::int32_t
@@ -252,10 +206,6 @@ enum class QualityMode : std::int32_t
 		float reflexFPSLimit = 60.0f;
 
 		DLSSPresetChoice dlssPreset = DLSSPresetChoice::K;
-
-		bool bPipboyMenu = true;
-		bool bExamineMenu = true;
-		bool bPauseMenu = true;
 	};
 
 	struct Texture2D
@@ -341,41 +291,62 @@ namespace F4R_Upscaling
 		return (g_enbLoaded && g_realContext) ? g_realContext : reinterpret_cast<ID3D11DeviceContext*>(rd->context);
 	}
 
+	struct FullResRenderState
+	{
+		float widthRatio = 1.0f;
+		float heightRatio = 1.0f;
+		bool activated = false;
+		bool viewportAsDefault = false;
+		float offsetX = 0.0f;
+		float offsetY = 0.0f;
+
+		[[nodiscard]] static FullResRenderState Capture(
+			RE::BSGraphics::RenderTargetManager* a_manager,
+			RE::BSGraphics::State* a_state) noexcept
+		{
+			FullResRenderState captured{};
+			if (a_manager) {
+				captured.widthRatio = GetDynamicWidthRatio(*a_manager);
+				captured.heightRatio = GetDynamicHeightRatio(*a_manager);
+				captured.activated = IsDynamicResolutionActivated(*a_manager);
+				captured.viewportAsDefault = IsDynamicViewportDefault(*a_manager);
+			}
+			if (a_state) {
+				captured.offsetX = a_state->offsetX;
+				captured.offsetY = a_state->offsetY;
+			}
+			return captured;
+		}
+
+		void Apply(
+			RE::BSGraphics::RenderTargetManager* a_manager,
+			RE::BSGraphics::State* a_state) const noexcept
+		{
+			if (a_manager) {
+				a_manager->SetDynamicResolutionState(widthRatio, heightRatio, activated);
+				SetDynamicViewportDefault(*a_manager, viewportAsDefault);
+				GetSetCurrentViewportDefault()(a_manager);
+			}
+			if (a_state) {
+				a_state->offsetX = offsetX;
+				a_state->offsetY = offsetY;
+			}
+		}
+	};
+
 	struct FullResRenderScope
 	{
 		explicit FullResRenderScope(bool a_active) noexcept :
 			manager(a_active ? RE::BSGraphics::RenderTargetManager::GetSingleton() : nullptr),
 			state(a_active ? RE::BSGraphics::State::GetSingleton() : nullptr)
 		{
-			if (manager) {
-				savedWidthRatio = GetDynWidthRatio(*manager);
-				savedHeightRatio = GetDynHeightRatio(*manager);
-				savedActivated = GetDynResActivated(*manager);
-				savedUseDynViewportAsDefault = GetUseDynViewportAsDefault(*manager);
-				SetGlobalDynamicRatio(*manager, 1.0f, 1.0f);
-				GetSetUseDynViewportAsDefault()(manager, false);
-				GetSetCurrentViewportDefault()(manager);
-			}
-			if (state) {
-				savedOffsetX = state->offsetX;
-				savedOffsetY = state->offsetY;
-				state->offsetX = 0.0f;
-				state->offsetY = 0.0f;
-			}
+			saved = FullResRenderState::Capture(manager, state);
+			FullResRenderState{}.Apply(manager, state);
 		}
 
 		~FullResRenderScope() noexcept
 		{
-			if (manager) {
-				SetGlobalDynamicRatio(*manager, savedWidthRatio, savedHeightRatio);
-				GetDynResActivated(*manager) = savedActivated;
-				GetSetUseDynViewportAsDefault()(manager, savedUseDynViewportAsDefault);
-				GetSetCurrentViewportDefault()(manager);
-			}
-			if (state) {
-				state->offsetX = savedOffsetX;
-				state->offsetY = savedOffsetY;
-			}
+			saved.Apply(manager, state);
 		}
 
 		FullResRenderScope(const FullResRenderScope&) = delete;
@@ -386,19 +357,15 @@ namespace F4R_Upscaling
 	private:
 		RE::BSGraphics::RenderTargetManager* manager = nullptr;
 		RE::BSGraphics::State* state = nullptr;
-		float savedWidthRatio = 1.0f;
-		float savedHeightRatio = 1.0f;
-		bool savedActivated = false;
-		bool savedUseDynViewportAsDefault = true;
-		float savedOffsetX = 0.0f;
-		float savedOffsetY = 0.0f;
+		FullResRenderState saved{};
 	};
 
 	inline bool IsPipboyRenderTarget(const RE::Interface3D::Renderer& a_renderer) noexcept
 	{
 		if (a_renderer.customRenderTarget != -1) {
 			const auto target = static_cast<std::uint32_t>(a_renderer.customRenderTarget);
-			return target == RenderTarget::kPipboyTarget || target == RenderTarget::kPipboyTargetSwap;
+			return target == ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kPipboy) ||
+				   target == ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kPipboySwap);
 		}
 		if (a_renderer.postfx == RE::Interface3D::PostEffect::HUDGlass ||
 			a_renderer.postfx == RE::Interface3D::PostEffect::HUDGlassWithMod) {
