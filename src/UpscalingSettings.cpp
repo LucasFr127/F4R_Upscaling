@@ -314,7 +314,10 @@ const float mipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBia
 		if (!state) {
 			return;
 		}
-		const bool enabled = upsclEnabled && settings.method != Method::Off;
+		if (settings.method == Method::Off) {
+			return;
+		}
+		const bool enabled = upsclEnabled || nativeFallbackLatched;
 		state->SetTAAState(enabled ? RE::BSGraphics::TAA_STATE::Enabled : RE::BSGraphics::TAA_STATE::Disabled);
 	}
 

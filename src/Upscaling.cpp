@@ -408,9 +408,9 @@ method = settings.method;
 				state->frameCount, currentScale);
 		}
 
-		state->SetTAAState(RE::BSGraphics::TAA_STATE::Disabled);
 		ReinstateVatsMask();
 		if (OwnsFrameState()) {
+			state->SetTAAState(RE::BSGraphics::TAA_STATE::Disabled);
 			ReturnChainToFullExtent();
 		}
 		inImageSpaceScope = false;

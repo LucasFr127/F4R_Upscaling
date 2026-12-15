@@ -1347,7 +1347,7 @@ namespace F4R_Upscaling
 		}
 		state->offsetX = 0.0f;
 		state->offsetY = 0.0f;
-		state->SetTAAState(settings.method == Method::Off || !providerOutputLatched ?
+		state->SetTAAState(!providerOutputLatched ?
 			RE::BSGraphics::TAA_STATE::Enabled :
 			RE::BSGraphics::TAA_STATE::Disabled);
 	}
