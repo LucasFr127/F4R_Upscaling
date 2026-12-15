@@ -122,7 +122,7 @@ namespace F4R_Upscaling
 		if (sslrPassOpen) {
 			return;
 		}
-		if (!EnterFullExtentPass(ProxyPass::SSLR, kProxySSLRCopyIn, false)) {
+		if (!OpenExtentPhase(ExtentPhase::Sslr, kProxySSLRCopyIn, false)) {
 			return;
 		}
 		sslrPassOpen = true;
@@ -136,6 +136,6 @@ namespace F4R_Upscaling
 		}
 		sslrPassOpen = false;
 		PopUnitScreenTriangle();
-		ExitFullExtentPass(ProxyPass::SSLR, kProxySSLRCopyOut);
+		CloseExtentPhase(kProxySSLRCopyOut);
 	}
 }

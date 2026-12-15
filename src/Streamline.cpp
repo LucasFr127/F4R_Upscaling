@@ -17,7 +17,7 @@ namespace F4R_Upscaling
 
 	namespace
 	{
-		void SLLogCallback(sl::LogType a_type, const char* a_msg)
+		void BridgeStreamlineLog(sl::LogType a_type, const char* a_msg)
 		{
 			switch (a_type) {
 				case sl::LogType::eError:
@@ -31,7 +31,7 @@ namespace F4R_Upscaling
 			}
 		}
 
-		sl::float4x4 ToSLMatrix(const float* a_mat)
+		sl::float4x4 ToStreamlineMatrix(const float* a_mat)
 		{
 			sl::float4x4 result;
 			for (int i = 0; i < 4; ++i) {
@@ -41,12 +41,12 @@ namespace F4R_Upscaling
 			return result;
 		}
 
-		sl::float3 ToSLFloat3(const float* a_v)
+		sl::float3 ToStreamlineFloat3(const float* a_v)
 		{
 			return sl::float3(a_v[0], a_v[1], a_v[2]);
 		}
 
-		std::optional<sl::DLSSMode> SelectDLSSMode(QualityMode a_qualityMode) noexcept
+		std::optional<sl::DLSSMode> MapQualityToDlssMode(QualityMode a_qualityMode) noexcept
 		{
 			switch (a_qualityMode) {
 				case QualityMode::Native:
@@ -62,10 +62,10 @@ namespace F4R_Upscaling
 		}
 	}
 
-	void Streamline::LoadInterposer()
+	void Streamline::LoadStreamlineInterposer()
 	{
 		if (!interposer.Load(L"Data/F4SE/Plugins/Streamline/sl.interposer.dll")) {
-			F4R_Upscaling::g_logger->LogCritical("Failed to load interposer: Error Code {0:x}", Platform::LastErrorCode());
+			F4R_Upscaling::g_logger->LogCritical("Interposer load failed: error code {0:x}", Platform::LastErrorCode());
 		}
 	}
 
@@ -92,7 +92,7 @@ namespace F4R_Upscaling
 		slSetD3DDevice = interposer.Resolve<PFun_slSetD3DDevice*>("slSetD3DDevice");
 
 		if (!slInit) {
-			F4R_Upscaling::g_logger->LogCritical("slInit not found in interposer");
+			F4R_Upscaling::g_logger->LogCritical("interposer does not export slInit");
 			return;
 		}
 
@@ -106,7 +106,7 @@ namespace F4R_Upscaling
 		pref.pathToLogsAndData = nullptr;
 		pref.allocateCallback = nullptr;
 		pref.releaseCallback = nullptr;
-		pref.logMessageCallback = &SLLogCallback;
+		pref.logMessageCallback = &BridgeStreamlineLog;
 		pref.flags = sl::PreferenceFlags::eUseManualHooking |
 					 sl::PreferenceFlags::eDisableCLStateTracking |
 					 sl::PreferenceFlags::eUseFrameBasedResourceTagging;
@@ -124,16 +124,16 @@ namespace F4R_Upscaling
 			F4R_Upscaling::g_logger->LogInformation("Streamline: initialized");
 		}
 		else {
-			F4R_Upscaling::g_logger->LogCritical("Streamline: failed to initialize (result={})", static_cast<int>(result));
+			F4R_Upscaling::g_logger->LogCritical("Streamline: slInit returned an error (result={})", static_cast<int>(result));
 		}
 	}
 
-	void Streamline::CheckFeatures(IDXGIAdapter* a_adapter)
+	void Streamline::ProbeDlssSupport(IDXGIAdapter* a_adapter)
 	{
-		F4R_Upscaling::g_logger->LogInformation("DLSS: Checking features");
+		F4R_Upscaling::g_logger->LogInformation("DLSS: probing feature support");
 
 		if (!a_adapter) {
-			F4R_Upscaling::g_logger->LogWarning("CheckFeatures: adapter is null");
+			F4R_Upscaling::g_logger->LogWarning("ProbeDlssSupport: adapter is null");
 			return;
 		}
 
@@ -158,7 +158,7 @@ namespace F4R_Upscaling
 		slIsFeatureLoaded(sl::kFeatureDLSS, featureDLSS);
 
 		if (!featureDLSS) {
-			F4R_Upscaling::g_logger->LogWarning("DLSS: feature not loaded");
+			F4R_Upscaling::g_logger->LogWarning("DLSS: feature is not loaded");
 
 			sl::FeatureRequirements req{};
 			sl::Result res = slGetFeatureRequirements(sl::kFeatureDLSS, req);
@@ -177,10 +177,10 @@ namespace F4R_Upscaling
 			return;
 		}
 
-		F4R_Upscaling::g_logger->LogInformation("DLSS: available");
+		F4R_Upscaling::g_logger->LogInformation("DLSS: ready to use");
 	}
 
-	void Streamline::PostDevice()
+	void Streamline::BindStreamlineFunctions()
 	{
 		if (featureDLSS) {
 			const bool dlssBound =
@@ -208,15 +208,15 @@ namespace F4R_Upscaling
 		auto& state = *RE::BSGraphics::State::GetSingleton();
 		const auto& camView = state.cameraState.camViewData;
 
-		sl::float4x4 viewMatrix = ToSLMatrix(reinterpret_cast<const float*>(camView.viewMat.data()));
+		sl::float4x4 viewMatrix = ToStreamlineMatrix(reinterpret_cast<const float*>(camView.viewMat.data()));
 		sl::float4x4 invView;
 		sl::matrixFullInvert(invView, viewMatrix);
-		sl::float4x4 vpUnjittered = ToSLMatrix(reinterpret_cast<const float*>(camView.viewProjUnjittered.data()));
+		sl::float4x4 vpUnjittered = ToStreamlineMatrix(reinterpret_cast<const float*>(camView.viewProjUnjittered.data()));
 		sl::matrixMul(constants.cameraViewToClip, invView, vpUnjittered);
 		sl::matrixFullInvert(constants.clipToCameraView, constants.cameraViewToClip);
 
-		sl::float4x4 currentVP = ToSLMatrix(reinterpret_cast<const float*>(camView.currentViewProjUnjittered.data()));
-		sl::float4x4 previousVP = ToSLMatrix(reinterpret_cast<const float*>(camView.previousViewProjUnjittered.data()));
+		sl::float4x4 currentVP = ToStreamlineMatrix(reinterpret_cast<const float*>(camView.currentViewProjUnjittered.data()));
+		sl::float4x4 previousVP = ToStreamlineMatrix(reinterpret_cast<const float*>(camView.previousViewProjUnjittered.data()));
 		sl::float4x4 invCurrentVP;
 		sl::matrixFullInvert(invCurrentVP, currentVP);
 		sl::matrixMul(constants.clipToPrevClip, invCurrentVP, previousVP);
@@ -224,9 +224,9 @@ namespace F4R_Upscaling
 
 		const auto& camState = state.cameraState;
 		constants.cameraPos = sl::float3(camState.posAdjust.x, camState.posAdjust.y, camState.posAdjust.z);
-		constants.cameraUp = ToSLFloat3(reinterpret_cast<const float*>(&camView.viewUp));
-		constants.cameraRight = ToSLFloat3(reinterpret_cast<const float*>(&camView.viewRight));
-		constants.cameraFwd = ToSLFloat3(reinterpret_cast<const float*>(&camView.viewDir));
+		constants.cameraUp = ToStreamlineFloat3(reinterpret_cast<const float*>(&camView.viewUp));
+		constants.cameraRight = ToStreamlineFloat3(reinterpret_cast<const float*>(&camView.viewRight));
+		constants.cameraFwd = ToStreamlineFloat3(reinterpret_cast<const float*>(&camView.viewDir));
 
 		float cameraNear = 0.0f;
 		float cameraFar = 1.0f;
@@ -249,7 +249,7 @@ namespace F4R_Upscaling
 			static bool tokenLogged = false;
 			if (!tokenLogged) {
 				tokenLogged = true;
-				F4R_Upscaling::g_logger->LogError("Could not get frame token");
+				F4R_Upscaling::g_logger->LogError("Frame token acquisition failed");
 			}
 			return;
 		}
@@ -259,7 +259,7 @@ namespace F4R_Upscaling
 			static bool constantsLogged = false;
 			if (!constantsLogged) {
 				constantsLogged = true;
-				F4R_Upscaling::g_logger->LogError("Could not set constants (result={})", static_cast<int>(res));
+				F4R_Upscaling::g_logger->LogError("slSetConstants rejected the frame constants (result={})", static_cast<int>(res));
 			}
 		}
 	}
@@ -353,7 +353,7 @@ namespace F4R_Upscaling
 			static bool tokenLogged = false;
 			if (!tokenLogged) {
 				tokenLogged = true;
-				F4R_Upscaling::g_logger->LogError("Could not get frame token");
+				F4R_Upscaling::g_logger->LogError("Frame token acquisition failed");
 			}
 			return false;
 		}
@@ -368,7 +368,7 @@ namespace F4R_Upscaling
 			return false;
 		}
 
-		const auto mode = SelectDLSSMode(a_qualityMode);
+		const auto mode = MapQualityToDlssMode(a_qualityMode);
 		if (!mode) {
 			F4R_Upscaling::g_logger->LogError("DLSS: unsupported quality mode {}", static_cast<int>(a_qualityMode));
 			return false;
@@ -410,7 +410,7 @@ namespace F4R_Upscaling
 			static bool optionsLogged = false;
 			if (!optionsLogged) {
 				optionsLogged = true;
-				F4R_Upscaling::g_logger->LogCritical("Could not enable DLSS (result={})", static_cast<int>(res));
+				F4R_Upscaling::g_logger->LogCritical("DLSS options were rejected (result={})", static_cast<int>(res));
 			}
 			return false;
 		}

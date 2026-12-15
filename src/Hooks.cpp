@@ -10,7 +10,7 @@ namespace F4R_Upscaling
 
 		InstallPreRenderUpdateUpscStateHook();
 
-		InstallPostRenderUpscThenRestoreFullResHook();
+		InstallPostRenderFinishSeamBeforeUIHook();
 
 		InstallSamplerStateOverrideMipBiasHook();
 

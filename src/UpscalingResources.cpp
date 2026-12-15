@@ -51,7 +51,7 @@ namespace F4R_Upscaling
 		}
 	}
 
-	void Upscaling::CheckResources()
+	void Upscaling::EnsureUpscalerResources()
 	{
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
 		auto& state = *RE::BSGraphics::State::GetSingleton();
@@ -143,7 +143,7 @@ namespace F4R_Upscaling
 			SafeRelease(rcasCB);
 			SafeRelease(mvFixShader);
 			SafeRelease(rcasShader);
-			SafeRelease(depthOverrideShader);
+			SafeRelease(fullExtentDepthShader);
 			SafeRelease(linearDepthShader);
 			SafeRelease(linearDepthCB);
 			resourcesCreated = false;
@@ -190,7 +190,7 @@ namespace F4R_Upscaling
 					device,
 					state.screenWidth, state.screenHeight,
 					backBufferFormat, IsHDRColorFormat(typedFormat))) {
-				F4R_Upscaling::g_logger->LogError("CheckResources: CreateFSRResources failed");
+				F4R_Upscaling::g_logger->LogError("EnsureUpscalerResources: CreateFSRResources failed");
 				fidelityFX.reset();
 			}
 			else if (g_enbLoaded && settings.qualityMode != QualityMode::Native) {
@@ -213,7 +213,7 @@ namespace F4R_Upscaling
 				upsclEnabled = false;
 				currentScale = 1.0f;
 				rtMgrFb.SetDynamicResolutionState(1.0f, 1.0f, false);
-				GetSetCurrentViewportDefault()(&rtMgrFb);
+				rtMgrFb.SetCurrentViewportForceToRenderTargetDimensions();
 				resetHistory = true;
 			};
 			if (xess.disabled) {
@@ -229,7 +229,7 @@ namespace F4R_Upscaling
 
 			if (!xess.device) {
 				if (!xess.CreateD3D12(device, context)) {
-					F4R_Upscaling::g_logger->LogError("CheckResources: D3D12 interop failed");
+					F4R_Upscaling::g_logger->LogError("EnsureUpscalerResources: D3D12 interop failed");
 					fallbackNative("D3D12 interop unavailable");
 					return;
 				}

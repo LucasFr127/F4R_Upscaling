@@ -2,8 +2,8 @@ cbuffer DepthResolveConstants : register(b0)
 {
 	float2 SamplingExtent;
 	float2 JitterUv;
-	row_major float4x4 NearInverse;
-	row_major float4x4 WorldProjection;
+	row_major float4x4 firstPersonProjInverse;
+	row_major float4x4 cameraProjection;
 	uint ClipDepthEnabled;
 	float3 ClipDepthPadding;
 };
@@ -25,27 +25,27 @@ struct PSOutput
 	float Depth : SV_Depth;
 };
 
-bool LiesInFirstPersonRange(float a_depth)
+bool IsFirstPersonDepth(float a_depth)
 {
 	return a_depth <= 0.01;
 }
 
-float ProjectionFromPartition(float a_depth, bool a_firstPerson)
+float PartitionToProjection(float a_depth, bool a_firstPerson)
 {
 	return a_firstPerson ? a_depth * 100.0 : mad(a_depth, 1.01, -0.01);
 }
 
-float RestoreClipDepth(float a_depth, float2 a_ndc,
-	row_major float4x4 a_nearInverse, row_major float4x4 a_worldProjection)
+float ReconstructClipDepth(float a_depth, float2 a_ndc,
+	row_major float4x4 a_firstPersonProjInverse, row_major float4x4 a_cameraProjection)
 {
 	if (a_depth >= 1.0)
 		return 1.0;
-	const bool firstPerson = LiesInFirstPersonRange(a_depth);
-	const float projected = ProjectionFromPartition(a_depth, firstPerson);
+	const bool firstPerson = IsFirstPersonDepth(a_depth);
+	const float projected = PartitionToProjection(a_depth, firstPerson);
 	if (!firstPerson)
 		return projected;
-	const float4 view = mul(a_nearInverse, float4(a_ndc, projected, 1.0));
-	const float4 clip = mul(a_worldProjection, view);
+	const float4 view = mul(a_firstPersonProjInverse, float4(a_ndc, projected, 1.0));
+	const float4 clip = mul(a_cameraProjection, view);
 	return saturate(clip.z / clip.w);
 }
 
@@ -66,7 +66,7 @@ PSOutput main(VSOutput a_input)
 	{
 		const float2 activeUv = (uv * allocation) / SamplingExtent;
 		const float2 ndc = activeUv * float2(2.0, -2.0) + float2(-1.0, 1.0);
-		depth = RestoreClipDepth(depth, ndc, NearInverse, WorldProjection);
+		depth = ReconstructClipDepth(depth, ndc, firstPersonProjInverse, cameraProjection);
 	}
 
 	PSOutput output;

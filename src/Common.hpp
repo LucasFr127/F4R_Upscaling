@@ -44,7 +44,6 @@ namespace F4R_Upscaling
 		}
 	}
 
-	// Float color targets can hold values above 1.0, so upscalers must take them as HDR input.
 	inline bool IsHDRColorFormat(DXGI_FORMAT a_format) noexcept
 	{
 		return a_format == DXGI_FORMAT_R11G11B10_FLOAT ||
@@ -291,25 +290,25 @@ namespace F4R_Upscaling
 		return (g_enbLoaded && g_realContext) ? g_realContext : reinterpret_cast<ID3D11DeviceContext*>(rd->context);
 	}
 
-	struct FullResRenderState
+	struct UnscaledPassState
 	{
-		float widthRatio = 1.0f;
-		float heightRatio = 1.0f;
-		bool activated = false;
-		bool viewportAsDefault = false;
+		float widthScale = 1.0f;
+		float heightScale = 1.0f;
+		bool active = false;
+		bool viewportDefault = false;
 		float offsetX = 0.0f;
 		float offsetY = 0.0f;
 
-		[[nodiscard]] static FullResRenderState Capture(
+		[[nodiscard]] static UnscaledPassState Capture(
 			RE::BSGraphics::RenderTargetManager* a_manager,
 			RE::BSGraphics::State* a_state) noexcept
 		{
-			FullResRenderState captured{};
+			UnscaledPassState captured{};
 			if (a_manager) {
-				captured.widthRatio = GetDynamicWidthRatio(*a_manager);
-				captured.heightRatio = GetDynamicHeightRatio(*a_manager);
-				captured.activated = IsDynamicResolutionActivated(*a_manager);
-				captured.viewportAsDefault = IsDynamicViewportDefault(*a_manager);
+				captured.widthScale = GetDynamicWidthRatio(*a_manager);
+				captured.heightScale = GetDynamicHeightRatio(*a_manager);
+				captured.active = IsDynamicResolutionActivated(*a_manager);
+				captured.viewportDefault = IsDynamicViewportDefault(*a_manager);
 			}
 			if (a_state) {
 				captured.offsetX = a_state->offsetX;
@@ -323,8 +322,8 @@ namespace F4R_Upscaling
 			RE::BSGraphics::State* a_state) const noexcept
 		{
 			if (a_manager) {
-				a_manager->SetDynamicResolutionState(widthRatio, heightRatio, activated);
-				SetDynamicViewportDefault(*a_manager, viewportAsDefault);
+				a_manager->SetDynamicResolutionState(widthScale, heightScale, active);
+				SetDynamicViewportDefault(*a_manager, viewportDefault);
 				GetSetCurrentViewportDefault()(a_manager);
 			}
 			if (a_state) {
@@ -340,8 +339,8 @@ namespace F4R_Upscaling
 			manager(a_active ? RE::BSGraphics::RenderTargetManager::GetSingleton() : nullptr),
 			state(a_active ? RE::BSGraphics::State::GetSingleton() : nullptr)
 		{
-			saved = FullResRenderState::Capture(manager, state);
-			FullResRenderState{}.Apply(manager, state);
+			saved = UnscaledPassState::Capture(manager, state);
+			UnscaledPassState{}.Apply(manager, state);
 		}
 
 		~FullResRenderScope() noexcept
@@ -357,7 +356,7 @@ namespace F4R_Upscaling
 	private:
 		RE::BSGraphics::RenderTargetManager* manager = nullptr;
 		RE::BSGraphics::State* state = nullptr;
-		FullResRenderState saved{};
+		UnscaledPassState saved{};
 	};
 
 	inline bool IsPipboyRenderTarget(const RE::Interface3D::Renderer& a_renderer) noexcept

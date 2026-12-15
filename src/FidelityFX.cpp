@@ -95,7 +95,7 @@ namespace F4R_Upscaling
 
 		err = ffxFsr3ContextCreate(&fsrContext, &contextDesc);
 		if (err != FFX_OK) {
-			F4R_Upscaling::g_logger->LogError("CreateFSRResources: ffxFsr3ContextCreate failed error={} (0x{:x})",
+			F4R_Upscaling::g_logger->LogError("FSR3 context creation failed error={} (0x{:x})",
 				static_cast<int>(err), static_cast<int>(err));
 			fsrScratchBuffer.clear();
 			fsrScratchBuffer.shrink_to_fit();
@@ -259,7 +259,7 @@ namespace F4R_Upscaling
 			static bool dispatchLogged = false;
 			if (!dispatchLogged) {
 				dispatchLogged = true;
-				F4R_Upscaling::g_logger->LogError("ffxFsr3ContextDispatchUpscale failed error={} (0x{:x})",
+				F4R_Upscaling::g_logger->LogError("FSR3 upscale dispatch failed error={} (0x{:x})",
 					static_cast<int>(err), static_cast<int>(err));
 			}
 			return nullptr;

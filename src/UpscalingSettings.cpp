@@ -130,6 +130,7 @@ if constexpr (kBackendCount > 1) {
 					F4R_Upscaling::g_logger->LogInformation("Settings updated: method=Unsupported, falling back to {}", detail::MethodName(lastWorkingMethod));
 					dlssUnsupportedLogged = true;
 					resetHistory = true;
+					nativeFallbackLatched = false;
 				}
 				else
 #endif
@@ -147,6 +148,7 @@ if constexpr (kBackendCount > 1) {
 						F4R_Upscaling::g_logger->LogInformation("Settings updated: method={}", detail::MethodName(requested));
 					}
 					resetHistory = true;
+					nativeFallbackLatched = false;
 				}
 			}
 		}
@@ -269,6 +271,10 @@ const float mipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBia
 				line += value;
 			}
 			F4R_Upscaling::g_logger->LogInformation("{}", line);
+			if (nativeFallbackLatched) {
+				nativeFallbackLatched = false;
+				resetHistory = true;
+			}
 		}
 	}
 
@@ -295,6 +301,11 @@ const float mipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBia
 	bool Upscaling::IsStartupGuardPassed() const noexcept
 	{
 		return startupFrameGuard >= 5;
+	}
+
+	bool Upscaling::OwnsFrameState() const noexcept
+	{
+		return upsclEnabled && IsStartupGuardPassed() && settings.method != Method::Off && !nativeFallbackLatched;
 	}
 
 	void Upscaling::ConfigureTemporalState()

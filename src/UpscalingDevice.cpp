@@ -270,24 +270,24 @@ namespace F4R_Upscaling
 							  offsetof(RE::BSGraphics::ViewData, inv1stPersonProjMat) ==
 						  0x8A0);
 
-			std::memcpy(a_out.nearInverse.data(),
+			std::memcpy(a_out.firstPersonProjInverse.data(),
 				context->shadowState.cameraData.inv1stPersonProjMat.data(),
-				sizeof(a_out.nearInverse));
+				sizeof(a_out.firstPersonProjInverse));
 
 			std::array<float, 16> projection{};
 			std::memcpy(projection.data(), state->cameraState.camViewData.projMat.data(), sizeof(projection));
 			for (std::size_t row = 0; row < 4; ++row) {
 				for (std::size_t column = 0; column < 4; ++column) {
-					a_out.worldProjection[row * 4 + column] = projection[column * 4 + row];
+					a_out.cameraProjection[row * 4 + column] = projection[column * 4 + row];
 				}
 			}
 
-			for (const float value : a_out.nearInverse) {
+			for (const float value : a_out.firstPersonProjInverse) {
 				if (!std::isfinite(value)) {
 					return false;
 				}
 			}
-			for (const float value : a_out.worldProjection) {
+			for (const float value : a_out.cameraProjection) {
 				if (!std::isfinite(value)) {
 					return false;
 				}

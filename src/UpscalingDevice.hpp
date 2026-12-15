@@ -14,16 +14,16 @@ namespace F4R_Upscaling
 			HBAOPlatformSlot::kGbufferNormal, HBAOPlatformSlot::kSSAOFinal
 		};
 
-		struct MotionVectorConstants
+		struct DepthLinearizeConstants
 		{
-			std::uint32_t screenWidth;
-			std::uint32_t screenHeight;
-			std::uint32_t renderWidth;
-			std::uint32_t renderHeight;
-			float cameraFar;
-			float cameraNear;
-			float cameraFarMinusNear;
-			float cameraFarTimesNear;
+			std::uint32_t screenExtentX;
+			std::uint32_t screenExtentY;
+			std::uint32_t renderExtentX;
+			std::uint32_t renderExtentY;
+			float depthPlanesX;
+			float depthPlanesY;
+			float depthPlanesZ;
+			float depthPlanesW;
 		};
 
 		struct SeamInputConstants
@@ -36,8 +36,8 @@ namespace F4R_Upscaling
 
 		struct ColorSanitizeConstants
 		{
-			float samplingExtentX;
-			float samplingExtentY;
+			float activeExtentX;
+			float activeExtentY;
 			float jitterX;
 			float jitterY;
 		};
@@ -72,8 +72,8 @@ namespace F4R_Upscaling
 
 		struct ClipDepthMatrices
 		{
-			std::array<float, 16> nearInverse{};
-			std::array<float, 16> worldProjection{};
+			std::array<float, 16> firstPersonProjInverse{};
+			std::array<float, 16> cameraProjection{};
 		};
 
 		struct DepthResolveConstants
@@ -97,6 +97,14 @@ namespace F4R_Upscaling
 			float pad0;
 			float pad1;
 			float pad2;
+		};
+
+		struct EdgeClampConstants
+		{
+			float activeExtentX;
+			float activeExtentY;
+			float jitterOffsetX;
+			float jitterOffsetY;
 		};
 
 		inline constexpr std::array<std::string_view, 4> kDLSSPresetLetters{

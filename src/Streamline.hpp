@@ -50,10 +50,10 @@ namespace F4R_Upscaling
 		Streamline(const Streamline&) = delete;
 		Streamline& operator=(const Streamline&) = delete;
 
-		void LoadInterposer();
+		void LoadStreamlineInterposer();
 		void Initialize();
-		void CheckFeatures(IDXGIAdapter* a_adapter);
-		void PostDevice();
+		void ProbeDlssSupport(IDXGIAdapter* a_adapter);
+		void BindStreamlineFunctions();
 
 		bool AcquireFrameToken();
 		void UpdateLatency();

@@ -23,20 +23,14 @@ namespace
 		up.Update();
 	}
 
-	using PostRender_UpscThenRestoreFullResFunc = void(RenderTargetManager*, bool);
-	PostRender_UpscThenRestoreFullResFunc* g_originalPostRender_UpscThenRestoreFullRes = nullptr;
+	using PostRender_FinishSeamBeforeUIFunc = void(RenderTargetManager*, bool);
+	PostRender_FinishSeamBeforeUIFunc* g_originalPostRender_FinishSeamBeforeUI = nullptr;
 
-	void Hook_PostRender_UpscThenRestoreFullRes(RenderTargetManager* a_this, bool a_p2)
+	void Hook_PostRender_FinishSeamBeforeUI(RenderTargetManager* a_this, bool a_p2)
 	{
-		g_originalPostRender_UpscThenRestoreFullRes(a_this, a_p2);
+		g_originalPostRender_FinishSeamBeforeUI(a_this, a_p2);
 
-		auto& up = Upscaling::GetSingleton();
-		up.seamVisited = true;
-
-		up.savedWidthRatio = GetDynamicWidthRatio(*a_this);
-		up.savedHeightRatio = GetDynamicHeightRatio(*a_this);
-		a_this->SetDynamicResolutionState(1.0f, 1.0f, false);
-		GetSetCurrentViewportDefault()(a_this);
+		Upscaling::GetSingleton().FinishSeamBeforeUI();
 	}
 
 	using SamplerState_OverrideMipBiasFunc = void(void*);
@@ -44,9 +38,11 @@ namespace
 
 	void Hook_SamplerState_OverrideMipBias(void* a_this)
 	{
-		Upscaling::GetSingleton().OverrideSamplerStates();
+		auto& up = Upscaling::GetSingleton();
+		up.LatchWorldCamera();
+		up.OverrideSamplerStates();
 		g_originalSamplerState_OverrideMipBias(a_this);
-		Upscaling::GetSingleton().ResetSamplerStates();
+		up.ResetSamplerStates();
 	}
 
 	using SamplerState_RestoreMipBiasFunc = void(void*);
@@ -72,13 +68,13 @@ namespace F4R_Upscaling
 		}
 	}
 
-	void InstallPostRenderUpscThenRestoreFullResHook()
+	void InstallPostRenderFinishSeamBeforeUIHook()
 	{
 		{
 			auto addr = ResolveAddr(REL::Id<>{ 587723 }, 0xE1, REL::Id<>{ 0x235FF2 }, 0xC5);
-			auto result = F4SE::GetTrampoline()->WriteCall5(addr, reinterpret_cast<std::uintptr_t>(&Hook_PostRender_UpscThenRestoreFullRes));
-			g_originalPostRender_UpscThenRestoreFullRes = reinterpret_cast<PostRender_UpscThenRestoreFullResFunc*>(result);
-			LogHookResult("PostRender_UpscThenRestoreFullRes", result);
+			auto result = F4SE::GetTrampoline()->WriteCall5(addr, reinterpret_cast<std::uintptr_t>(&Hook_PostRender_FinishSeamBeforeUI));
+			g_originalPostRender_FinishSeamBeforeUI = reinterpret_cast<PostRender_FinishSeamBeforeUIFunc*>(result);
+			LogHookResult("PostRender_FinishSeamBeforeUI", result);
 		}
 	}
 
@@ -99,14 +95,6 @@ namespace F4R_Upscaling
 			auto result = F4SE::GetTrampoline()->WriteCall5(addr, reinterpret_cast<std::uintptr_t>(&Hook_SamplerState_RestoreMipBias));
 			g_originalSamplerState_RestoreMipBias = reinterpret_cast<SamplerState_RestoreMipBiasFunc*>(result);
 			LogHookResult("SamplerState_RestoreMipBias", result);
-		}
-	}
-
-	void Upscaling::InvokeHBAODynRes(bool a_dynamic)
-	{
-		if (g_originalPostRender_UpscThenRestoreFullRes) {
-			auto& rtMgr = *RenderTargetManager::GetSingleton();
-			g_originalPostRender_UpscThenRestoreFullRes(&rtMgr, a_dynamic);
 		}
 	}
 }

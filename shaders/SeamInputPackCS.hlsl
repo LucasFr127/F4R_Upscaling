@@ -18,10 +18,33 @@ bool IsFiniteColor(float4 a_color)
 	return all((asuint(a_color) & 0x7F800000) != 0x7F800000);
 }
 
-bool AlphaMarksWater(float a_alpha)
+bool IsWaterMaterial(float a_alpha)
 {
 	const uint materialClass = (uint)round(a_alpha * 255.0);
 	return materialClass == 2 || materialClass == 3;
+}
+
+float4 RepairNonFiniteColor(int2 a_coord, uint2 a_extent)
+{
+	const int2 maxCoord = int2(a_extent) - 1;
+	float4 sum = 0.0;
+	float count = 0.0;
+	[loop] for (int radius = 1; radius <= 16 && count == 0.0; radius *= 2)
+	{
+		[unroll] for (int tap = 0; tap < 4; ++tap)
+		{
+			const int2 offset = int2(
+				(tap & 1) ? 0 : (tap == 0 ? -radius : radius),
+				(tap & 1) ? (tap == 1 ? -radius : radius) : 0);
+			const float4 neighbor = ColorSource[clamp(a_coord + offset, 0, maxCoord)];
+			if (IsFiniteColor(neighbor))
+			{
+				sum += neighbor;
+				count += 1.0;
+			}
+		}
+	}
+	return count > 0.0 ? sum / count : 0.0;
 }
 
 [numthreads(8, 8, 1)]
@@ -40,28 +63,10 @@ void main(uint3 a_dispatchId : SV_DispatchThreadID)
 	}
 	else
 	{
-		const int2 maxCoord = int2(extent) - 1;
-		float4 sum = 0.0;
-		float count = 0.0;
-		[loop] for (int radius = 1; radius <= 16 && count == 0.0; radius *= 2)
-		{
-			[unroll] for (int tap = 0; tap < 4; ++tap)
-			{
-				const int2 offset = int2(
-					(tap & 1) ? 0 : (tap == 0 ? -radius : radius),
-					(tap & 1) ? (tap == 1 ? -radius : radius) : 0);
-				const float4 neighbor = ColorSource[clamp(coord + offset, 0, maxCoord)];
-				if (IsFiniteColor(neighbor))
-				{
-					sum += neighbor;
-					count += 1.0;
-				}
-			}
-		}
-		PreparedColor[coord] = count > 0.0 ? sum / count : 0.0;
+		PreparedColor[coord] = RepairNonFiniteColor(coord, extent);
 	}
 
-	TransparencyOutput[coord] = AlphaMarksWater(MaterialSource[coord].a) ? 1.0 : 0.0;
+	TransparencyOutput[coord] = IsWaterMaterial(MaterialSource[coord].a) ? 1.0 : 0.0;
 	PreparedMotion[coord] = MotionSource[coord];
 	PreparedDepth[coord] = DepthSource[coord];
 }

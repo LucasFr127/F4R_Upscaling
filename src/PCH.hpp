@@ -1,6 +1,5 @@
 #pragma once
 
-// IWYU pragma: begin_exports
 #include <CommonLibF4.hpp>
 
 #include "Common.hpp"
@@ -17,4 +16,3 @@
 #include <FidelityFX/host/backends/dx11/ffx_dx11.h>
 #include <FidelityFX/host/ffx_fsr3.h>
 #endif
-// IWYU pragma: end_exports

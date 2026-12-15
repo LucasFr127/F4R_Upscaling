@@ -18,21 +18,20 @@ namespace
 		auto& up = Upscaling::GetSingleton();
 
 		if (up.WillDeferredScatterRun()) {
-			const bool entered = up.EnterFullExtentPass(Upscaling::ProxyPass::CompositeA,
+			const bool entered = up.OpenExtentPhase(Upscaling::ExtentPhase::CompositePrimary,
 				Upscaling::kProxyCompositeCopyIn, false);
 			if (entered) {
 				up.compositePassOpen = true;
 				g_originalDeferredCompositeRenderPass(a_this, a_p2, a_p3);
-				up.pendingObservedMask |= up.ObserveBoundProxySRVs(false);
 				return;
 			}
 		}
 
-		const bool entered = up.EnterFullExtentPass(Upscaling::ProxyPass::CompositeA,
+		const bool entered = up.OpenExtentPhase(Upscaling::ExtentPhase::CompositePrimary,
 			Upscaling::kProxyCompositeCopyIn, false);
 		g_originalDeferredCompositeRenderPass(a_this, a_p2, a_p3);
 		if (entered) {
-			up.ExitFullExtentPass(Upscaling::ProxyPass::CompositeA, Upscaling::kProxyCompositeCopyOut);
+			up.CloseExtentPhase(Upscaling::kProxyCompositeCopyOut);
 		}
 	}
 
@@ -41,18 +40,18 @@ namespace
 		auto& up = Upscaling::GetSingleton();
 
 		if (up.compositePassOpen) {
-			up.ReapplyFullExtentOverride();
+			up.ReassertFullExtentOverride();
 			g_originalDeferredCompositeFogPass(a_this, a_p2, a_p3);
-			up.ExitFullExtentPass(Upscaling::ProxyPass::CompositeA, Upscaling::kProxyCompositeCopyOut);
+			up.CloseExtentPhase(Upscaling::kProxyCompositeCopyOut);
 			up.compositePassOpen = false;
 			return;
 		}
 
-		const bool entered = up.EnterFullExtentPass(Upscaling::ProxyPass::CompositeB,
+		const bool entered = up.OpenExtentPhase(Upscaling::ExtentPhase::CompositeSecondary,
 			Upscaling::kProxyCompositeCopyIn, false);
 		g_originalDeferredCompositeFogPass(a_this, a_p2, a_p3);
 		if (entered) {
-			up.ExitFullExtentPass(Upscaling::ProxyPass::CompositeB, Upscaling::kProxyCompositeCopyOut);
+			up.CloseExtentPhase(Upscaling::kProxyCompositeCopyOut);
 		}
 	}
 
@@ -60,7 +59,7 @@ namespace
 	{
 		auto& up = Upscaling::GetSingleton();
 		if (up.compositePassOpen) {
-			up.ExitFullExtentPass(Upscaling::ProxyPass::CompositeA, Upscaling::kProxyCompositeCopyOut);
+			up.CloseExtentPhase(Upscaling::kProxyCompositeCopyOut);
 			up.compositePassOpen = false;
 		}
 		g_originalDeferredCompositeEnd(a_desc);

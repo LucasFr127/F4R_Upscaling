@@ -19,7 +19,7 @@ namespace
 	bool Hook_TAA_OffWhileUpsc(ImageSpaceEffectTemporalAA* a_this)
 	{
 		auto& up = Upscaling::GetSingleton();
-		const bool suppress = up.upsclEnabled && up.providerOutputLatched;
+		const bool suppress = up.OwnsFrameState() && up.providerOutputLatched;
 		if (suppress) {
 			return false;
 		}
@@ -37,28 +37,18 @@ namespace
 	void Hook_RenderEffectRange(void* a_this, std::uint32_t a_p2, std::uint32_t a_p3, std::uint32_t a_p4, std::uint32_t a_p5)
 	{
 		auto& up = Upscaling::GetSingleton();
-		auto& state = *State::GetSingleton();
-		const float savedX = state.offsetX;
-		const float savedY = state.offsetY;
 
 		const bool fullRange = a_p2 == kEffectWorldCamera && a_p3 == kEffectFullScreenColor;
-		up.seamRanThisRange = false;
-		if (fullRange) {
-			up.fullEffectsRangeLatch = RE::DrawWorld::GetEndOfFrameImagespaceEffectsEnabled();
-		}
+		up.seamRanThisScope = true;
 
 		if (up.RunSeamForRange(fullRange)) {
 			g_originalRenderEffectRange(a_this, a_p2, a_p3, a_p4, a_p5);
+			up.ReinstateVatsMask();
 			return;
 		}
 
 		g_originalRenderEffectRange(a_this, a_p2, a_p3, a_p4, a_p5);
-		state.offsetX = savedX;
-		state.offsetY = savedY;
-
-		if (fullRange && up.upsclEnabled && up.IsStartupGuardPassed() && up.fullEffectsRangeLatch && !up.seamRanThisRange) {
-			F4R_Upscaling::g_logger->LogWarning("RenderEffectRange: seam was skipped while the full-effects range was latched");
-		}
+		up.ReinstateVatsMask();
 	}
 }
 

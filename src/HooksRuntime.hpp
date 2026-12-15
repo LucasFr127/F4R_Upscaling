@@ -63,7 +63,7 @@ namespace F4R_Upscaling
 {
 	void InstallTAAOffWhileUpscHook();
 	void InstallPreRenderUpdateUpscStateHook();
-	void InstallPostRenderUpscThenRestoreFullResHook();
+	void InstallPostRenderFinishSeamBeforeUIHook();
 	void InstallSamplerStateOverrideMipBiasHook();
 	void InstallSamplerStateRestoreMipBiasHook();
 	void InstallRenderEffectRangeHook();

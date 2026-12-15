@@ -177,9 +177,9 @@ namespace F4R_Upscaling
 					streamline.slSetD3DDevice(*a_device);
 				}
 
-				streamline.CheckFeatures(a_adapter);
+				streamline.ProbeDlssSupport(a_adapter);
 
-				streamline.PostDevice();
+				streamline.BindStreamlineFunctions();
 			}
 		}
 
@@ -227,7 +227,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	messaging->RegisterListener(REX::NotNull{ &OnF4SEMessage });
 
 #if F4R_HAS_STREAMLINE
-	F4R_Upscaling::Streamline::GetSingleton().LoadInterposer();
+	F4R_Upscaling::Streamline::GetSingleton().LoadStreamlineInterposer();
 	F4R_Upscaling::InstallD3D11Hook();
 #endif
 

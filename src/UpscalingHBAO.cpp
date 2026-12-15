@@ -2,8 +2,6 @@
 #include "Upscaling.hpp"
 #include "UpscalingDevice.hpp"
 
-#include "Shaders/DepthCopy.hpp"
-
 namespace F4R_Upscaling
 {
 	bool Upscaling::EnterHBAO()
@@ -16,6 +14,9 @@ namespace F4R_Upscaling
 			return false;
 		}
 		if (hbaoActive) {
+			return false;
+		}
+		if (scaledTargetsOverridden) {
 			return false;
 		}
 		RefreshHBAOCache();
@@ -46,81 +47,6 @@ namespace F4R_Upscaling
 					return false;
 				}
 				break;
-			}
-		}
-		if (!hbaoDepthDescribed) {
-			return false;
-		}
-		auto* depthTex = reinterpret_cast<ID3D11Texture2D*>(
-			rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)].texture);
-		if (!depthTex) {
-			return false;
-		}
-		D3D11_TEXTURE2D_DESC depthDesc{};
-		depthTex->GetDesc(&depthDesc);
-		if (depthDesc.Width != hbaoDepthFullDesc.Width || depthDesc.Height != hbaoDepthFullDesc.Height || depthDesc.Format != hbaoDepthFullDesc.Format) {
-			ReleaseHBAOCache();
-			RefreshHBAOCache();
-			if (!hbaoCacheValid) {
-				return false;
-			}
-		}
-		auto& state = *RE::BSGraphics::State::GetSingleton();
-		if (hbaoDepthFrame != state.frameCount || hbaoDepthFrame == 0) {
-			auto* depthSRV = reinterpret_cast<ID3D11ShaderResourceView*>(
-				rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)].srViewDepth);
-			if (!depthSRV || !hbaoDepth || !hbaoDepth->resource || !hbaoDepth->uav || !hbaoDepthShader) {
-				return false;
-			}
-			D3D11_TEXTURE2D_DESC fedDesc{};
-			hbaoDepth->resource->GetDesc(&fedDesc);
-			ID3D11ComputeShader* keptCS = nullptr;
-			ID3D11ShaderResourceView* keptSRV = nullptr;
-			ID3D11UnorderedAccessView* keptUAV = nullptr;
-			ID3D11Buffer* keptCB = nullptr;
-			ctx->CSGetShader(&keptCS, nullptr, nullptr);
-			ctx->CSGetShaderResources(0, 1, &keptSRV);
-			ctx->CSGetUnorderedAccessViews(0, 1, &keptUAV);
-			ctx->CSGetConstantBuffers(0, 1, &keptCB);
-			ctx->CSSetShaderResources(0, 1, &depthSRV);
-			ID3D11UnorderedAccessView* fedUAVs[1] = { hbaoDepth->uav };
-			ctx->CSSetUnorderedAccessViews(0, 1, fedUAVs, nullptr);
-			ctx->CSSetShader(hbaoDepthShader, nullptr, 0);
-			ctx->Dispatch((fedDesc.Width + 7) / 8, (fedDesc.Height + 7) / 8, 1);
-			ID3D11ShaderResourceView* clearedSRVs[1] = { nullptr };
-			ctx->CSSetShaderResources(0, 1, clearedSRVs);
-			ID3D11UnorderedAccessView* clearedUAVs[1] = { nullptr };
-			ctx->CSSetUnorderedAccessViews(0, 1, clearedUAVs, nullptr);
-			ctx->CSSetShader(nullptr, nullptr, 0);
-			ctx->CSSetShader(keptCS, nullptr, 0);
-			ctx->CSSetShaderResources(0, 1, &keptSRV);
-			ctx->CSSetUnorderedAccessViews(0, 1, &keptUAV, nullptr);
-			ctx->CSSetConstantBuffers(0, 1, &keptCB);
-			if (keptCS) {
-				keptCS->Release();
-			}
-			if (keptSRV) {
-				keptSRV->Release();
-			}
-			if (keptUAV) {
-				keptUAV->Release();
-			}
-			if (keptCB) {
-				keptCB->Release();
-			}
-			hbaoDepthFrame = state.frameCount;
-		}
-		hbaoSavedWidthRatio = GetDynamicWidthRatio(rtMgr);
-		hbaoSavedHeightRatio = GetDynamicHeightRatio(rtMgr);
-		if (hbaoDepth && hbaoDepth->srv) {
-			auto* liveDepth = reinterpret_cast<ID3D11ShaderResourceView*>(
-				rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)].srViewDepth);
-			if (liveDepth && !hbaoDepthBackedUp) {
-				hbaoDepthBackedUp = liveDepth;
-				hbaoDepthBackedUp->AddRef();
-				rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)].srViewDepth =
-					reinterpret_cast<REX::W32::ID3D11ShaderResourceView*>(hbaoDepth->srv);
-				hbaoDepthMapped = true;
 			}
 		}
 		for (std::uint32_t k = 0; k < detail::kScaledTargetCount; k++) {
@@ -158,19 +84,6 @@ namespace F4R_Upscaling
 				ctx->CopySubresourceRegion(hbaoTargets[idx]->resource, 0, 0, 0, 0, hbaoBackedUp[idx].texture, 0, &seedBox);
 			}
 		}
-		if (!hbaoMetaHeld) {
-			for (std::uint32_t i = 0; i < kHBAOMetaCount; i++) {
-				hbaoSavedMeta[i] = rtMgr.renderTargetDataArray[i];
-			}
-			hbaoMetaHeld = true;
-		}
-		float widthRatio = GetDynamicWidthRatio(rtMgr);
-		float heightRatio = GetDynamicHeightRatio(rtMgr);
-		for (std::uint32_t i = 0; i < kHBAOMetaCount; i++) {
-			auto& meta = rtMgr.renderTargetDataArray[i];
-			meta.width = static_cast<std::uint32_t>(static_cast<float>(hbaoSavedMeta[i].width) * widthRatio);
-			meta.height = static_cast<std::uint32_t>(static_cast<float>(hbaoSavedMeta[i].height) * heightRatio);
-		}
 		ID3D11ShaderResourceView* boundPS[16]{};
 		ctx->PSGetShaderResources(0, 16, boundPS);
 		for (std::uint32_t slot = 0; slot < 16; slot++) {
@@ -192,9 +105,14 @@ namespace F4R_Upscaling
 			}
 			current->Release();
 		}
-		InvokeHBAODynRes(false);
+		savedPassResolution.widthScale = GetDynamicWidthRatio(rtMgr);
+		savedPassResolution.heightScale = GetDynamicHeightRatio(rtMgr);
+		savedPassResolution.active = IsDynamicResolutionActivated(rtMgr);
+		savedPassResolution.viewportDefault = IsDynamicViewportDefault(rtMgr);
+		ApplyScaledTargetMetadata(true);
 		rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
-		GetSetCurrentViewportDefault()(&rtMgr);
+		SetDynamicViewportDefault(rtMgr, false);
+		StageExtentDepth();
 		hbaoActive = true;
 		return true;
 	}
@@ -256,26 +174,12 @@ namespace F4R_Upscaling
 				}
 			}
 		}
-		if (hbaoMetaHeld) {
-			for (std::uint32_t i = 0; i < kHBAOMetaCount; i++) {
-				rtMgr.renderTargetDataArray[i] = hbaoSavedMeta[i];
-			}
-			hbaoMetaHeld = false;
+		for (std::uint32_t i = 0; i < kProxyTargetMetaCount; i++) {
+			rtMgr.renderTargetDataArray[i] = fullRenderTargetMeta[i];
 		}
-		if (hbaoDepthMapped) {
-			if (rendererData && hbaoDepthBackedUp) {
-				rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)].srViewDepth =
-					reinterpret_cast<REX::W32::ID3D11ShaderResourceView*>(hbaoDepthBackedUp);
-			}
-			if (hbaoDepthBackedUp) {
-				hbaoDepthBackedUp->Release();
-				hbaoDepthBackedUp = nullptr;
-			}
-			hbaoDepthMapped = false;
-		}
-		InvokeHBAODynRes(true);
-		rtMgr.SetDynamicResolutionState(hbaoSavedWidthRatio, hbaoSavedHeightRatio, hbaoSavedWidthRatio != 1.0f || hbaoSavedHeightRatio != 1.0f);
-		GetSetCurrentViewportDefault()(&rtMgr);
+		UnstageExtentDepth();
+		rtMgr.SetDynamicResolutionState(savedPassResolution.widthScale, savedPassResolution.heightScale, savedPassResolution.active);
+		SetDynamicViewportDefault(rtMgr, savedPassResolution.viewportDefault);
 	}
 
 	void Upscaling::ExitHBAO()
@@ -391,67 +295,6 @@ namespace F4R_Upscaling
 			hbaoFullDesc[idx] = liveDesc;
 			hbaoTargets[idx] = std::move(slot);
 		}
-		auto& liveDepth = rendererData->depthStencilTargets[ResolveDepthStencilID(RE::BSGraphics::DepthStencilTargetID::kMain)];
-		auto* depthTex = reinterpret_cast<ID3D11Texture2D*>(liveDepth.texture);
-		if (!depthTex) {
-			ReleaseHBAOCache();
-			return;
-		}
-		D3D11_TEXTURE2D_DESC depthLiveDesc{};
-		depthTex->GetDesc(&depthLiveDesc);
-		std::uint32_t depthLowWidth = static_cast<std::uint32_t>(static_cast<float>(depthLiveDesc.Width) * widthRatio);
-		std::uint32_t depthLowHeight = static_cast<std::uint32_t>(static_cast<float>(depthLiveDesc.Height) * heightRatio);
-		if (depthLowWidth < 1) {
-			depthLowWidth = 1;
-		}
-		if (depthLowHeight < 1) {
-			depthLowHeight = 1;
-		}
-		auto depthSlot = std::make_unique<Texture2D>();
-		D3D11_TEXTURE2D_DESC depthLowDesc{};
-		depthLowDesc.Width = depthLowWidth;
-		depthLowDesc.Height = depthLowHeight;
-		depthLowDesc.MipLevels = 1;
-		depthLowDesc.ArraySize = 1;
-		depthLowDesc.Format = DXGI_FORMAT_R32_FLOAT;
-		depthLowDesc.SampleDesc.Count = 1;
-		depthLowDesc.Usage = D3D11_USAGE_DEFAULT;
-		depthLowDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-		if (FAILED(device->CreateTexture2D(&depthLowDesc, nullptr, &depthSlot->resource))) {
-			F4R_Upscaling::g_logger->LogError("CreateTexture2D(hbaoDepth) failed");
-			ReleaseHBAOCache();
-			return;
-		}
-		D3D11_SHADER_RESOURCE_VIEW_DESC depthSrvDesc{};
-		depthSrvDesc.Format = DXGI_FORMAT_R32_FLOAT;
-		depthSrvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-		depthSrvDesc.Texture2D.MostDetailedMip = 0;
-		depthSrvDesc.Texture2D.MipLevels = 1;
-		if (FAILED(device->CreateShaderResourceView(depthSlot->resource, &depthSrvDesc, &depthSlot->srv))) {
-			F4R_Upscaling::g_logger->LogError("CreateShaderResourceView(hbaoDepth) failed");
-			ReleaseHBAOCache();
-			return;
-		}
-		D3D11_UNORDERED_ACCESS_VIEW_DESC depthUavDesc{};
-		depthUavDesc.Format = DXGI_FORMAT_R32_FLOAT;
-		depthUavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
-		depthUavDesc.Texture2D.MipSlice = 0;
-		if (FAILED(device->CreateUnorderedAccessView(depthSlot->resource, &depthUavDesc, &depthSlot->uav))) {
-			F4R_Upscaling::g_logger->LogError("CreateUnorderedAccessView(hbaoDepth) failed");
-			ReleaseHBAOCache();
-			return;
-		}
-		if (!hbaoDepthShader) {
-			hbaoDepthShader = detail::CreateComputeShaderFromBytecode(kDepthCopy, kDepthCopySize, device);
-		}
-		if (!hbaoDepthShader) {
-			F4R_Upscaling::g_logger->LogError("CreateComputeShader(hbaoDepth) failed");
-			ReleaseHBAOCache();
-			return;
-		}
-		hbaoDepthFullDesc = depthLiveDesc;
-		hbaoDepthDescribed = true;
-		hbaoDepth = std::move(depthSlot);
 		hbaoCachedWidthRatio = widthRatio;
 		hbaoCachedHeightRatio = heightRatio;
 		hbaoCacheValid = true;
@@ -460,26 +303,12 @@ namespace F4R_Upscaling
 	void Upscaling::ReleaseHBAOCache()
 	{
 		RestoreHBAOState();
-		if (hbaoDepthBackedUp) {
-			hbaoDepthBackedUp->Release();
-			hbaoDepthBackedUp = nullptr;
-		}
-		if (hbaoDepthShader) {
-			hbaoDepthShader->Release();
-			hbaoDepthShader = nullptr;
-		}
-		hbaoDepthMapped = false;
 		for (std::uint32_t i = 0; i < kScaledTargetSpan; i++) {
 			hbaoTargets[i].reset();
 			hbaoBackedUp[i] = HBAOSlot{};
 			hbaoMapped[i] = false;
 			hbaoFullDesc[i] = D3D11_TEXTURE2D_DESC{};
 		}
-		hbaoDepth.reset();
-		hbaoDepthFullDesc = D3D11_TEXTURE2D_DESC{};
-		hbaoDepthDescribed = false;
-		hbaoDepthFrame = 0;
-		hbaoMetaHeld = false;
 		hbaoCacheValid = false;
 		hbaoCachedWidthRatio = 0.0f;
 		hbaoCachedHeightRatio = 0.0f;

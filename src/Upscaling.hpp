@@ -16,23 +16,20 @@ namespace F4R_Upscaling
 	class Upscaling
 	{
 	public:
-		enum class ProxyPass : std::uint8_t
+		enum class ExtentPhase : std::uint8_t
 		{
-			SSLR = 0,
-			CompositeA,
-			CompositeB,
+			Sslr = 0,
+			CompositePrimary,
+			CompositeSecondary,
 			Count
 		};
 
-		struct ProxyPassProfile
+		struct PassResolutionSnapshot
 		{
-			std::uint32_t observedMask = 0;
-			std::uint32_t copyInMask = 0;
-			std::uint32_t staticMask = 0;
-			std::uint32_t stableFrames = 0;
-			bool narrowable = false;
-			bool learned = false;
-			bool fallback = false;
+			float widthScale = 1.0f;
+			float heightScale = 1.0f;
+			bool active = false;
+			bool viewportDefault = false;
 		};
 
 		[[nodiscard]] static Upscaling& GetSingleton();
@@ -49,6 +46,7 @@ namespace F4R_Upscaling
 		void InstallHooks();
 
 		void Update();
+		void CommitDynamicResolution();
 
 		void OverrideSamplerStates();
 		void ResetSamplerStates();
@@ -59,9 +57,11 @@ namespace F4R_Upscaling
 		void UpdateGameSettings();
 		void RestoreAASettings();
 		void ReturnToVanilla();
-		void CheckResources();
+		void EnsureUpscalerResources();
 		void PollRuntimeSettings();
 		void RequestReset();
+		void QueueNativeFallback();
+		void ReleaseFrameStateToNative();
 
 		void RefreshHBAOCache();
 		void ReleaseHBAOCache();
@@ -84,30 +84,33 @@ namespace F4R_Upscaling
 		bool PrepareProviderInputs(std::uint32_t a_width, std::uint32_t a_height, Method a_method);
 		void RestoreChainBuffers(std::uint32_t a_width, std::uint32_t a_height);
 		bool CommitUpscaledScene(ID3D11Resource* a_providerOutput);
+		bool RunSpatialRecovery(std::uint32_t a_renderWidth, std::uint32_t a_renderHeight);
 		bool RunSeamForRange(bool a_fullRange);
 		void ConfigureTemporalState();
 		[[nodiscard]] bool IsStartupGuardPassed() const noexcept;
+		[[nodiscard]] bool OwnsFrameState() const noexcept;
+		void LatchWorldCamera();
+		bool OwnWorldFrame(std::uint32_t a_frame);
+		void DiscardWorldFrame();
+		void EnterUiScope();
+		void LeaveUiScope();
 		void ReturnChainToFullExtent();
 		void OverrideVatsMask();
 		void ReinstateVatsMask();
-		void SettleSeamBeforeUI();
+		void FinishSeamBeforeUI();
 		void ReleaseHeldChainTriangle();
 		void ReleaseSeamResources();
 		bool EnterHBAO();
 		void ExitHBAO();
-		void InvokeHBAODynRes(bool a_dynamic);
 
-		void UpdateScaledTargets(float a_widthRatio, float a_heightRatio);
-		bool EnterFullExtentPass(ProxyPass a_pass, std::span<const std::uint32_t> a_copyIn,
+		void RebuildScaledProxies(float a_widthRatio, float a_heightRatio);
+		bool OpenExtentPhase(ExtentPhase a_pass, std::span<const std::uint32_t> a_copyIn,
 			bool a_clearProxies);
-		void ExitFullExtentPass(ProxyPass a_pass, std::span<const std::uint32_t> a_copyOut);
-		void AbortFullExtentPass();
-		bool PushFullExtentDepth();
-		void PopFullExtentDepth();
-		void ReapplyFullExtentOverride();
-		void ApplyFullExtentOverride();
-		void ResetProxyPassProfiles();
-		std::uint32_t ObserveBoundProxySRVs(bool a_rebind);
+		void CloseExtentPhase(std::span<const std::uint32_t> a_copyOut);
+		void CancelExtentPhase();
+		bool StageExtentDepth();
+		void UnstageExtentDepth();
+		void ReassertFullExtentOverride();
 		[[nodiscard]] bool WillDeferredScatterRun() const;
 		void AcquirePooledSSLRProxy();
 		void ReleasePooledSSLRProxy();
@@ -135,18 +138,21 @@ namespace F4R_Upscaling
 		std::unique_ptr<Texture2D> seamTransparency;
 		std::unique_ptr<Texture2D> reactiveMaskHint;
 		std::unique_ptr<Texture2D> seamSharpenTexture;
+		std::unique_ptr<Texture2D> edgeClampTexture;
 		ID3D11ComputeShader* seamPrepareShader = nullptr;
 		ID3D11Buffer* seamPrepareCB = nullptr;
 		ID3D11ComputeShader* sanitizeColorShader = nullptr;
 		ID3D11Buffer* sanitizeColorCB = nullptr;
 		ID3D11Buffer* seamMvFixCB = nullptr;
 		ID3D11Buffer* seamViewDepthCB = nullptr;
-		ID3D11VertexShader* seamTriangleVS = nullptr;
+		ID3D11VertexShader* fullscreenTriangleVS = nullptr;
 		ID3D11PixelShader* depthRefractionShader = nullptr;
 		ID3D11PixelShader* aboveWaterStencilShader = nullptr;
 		ID3D11PixelShader* chainInputsShader = nullptr;
+		ID3D11PixelShader* edgeClampShader = nullptr;
 		ID3D11Buffer* seamResolveCB = nullptr;
 		ID3D11Buffer* seamNearestCB = nullptr;
+		ID3D11Buffer* edgeClampCB = nullptr;
 		ID3D11SamplerState* seamLinearClamp = nullptr;
 		ID3D11RasterizerState* seamRasterizer = nullptr;
 		ID3D11BlendState* seamBlend = nullptr;
@@ -163,16 +169,28 @@ namespace F4R_Upscaling
 		bool vatsMaskWritten = false;
 		RE::NiPointer<RE::BSTriShape> chainTriangleOriginal;
 		bool chainTriangleAtUnit = false;
-		bool seamPublicationDone = false;
-		bool fullEffectsRangeLatch = false;
-		bool seamRanThisRange = false;
 		bool providerOutputLatched = false;
-		std::uint32_t seamFrameStamp = UINT32_MAX;
+		std::uint32_t spatialRecoveryRun = 0;
+
+		bool inImageSpaceScope = false;
+		bool uiFullEffectsPath = false;
+		bool uiResolveExpected = false;
+		bool seamRanThisScope = false;
+		bool runUpscalerThisFrame = false;
+		bool nativeFallbackPending = false;
+		bool nativeFallbackLatched = false;
+		bool worldFrameValid = false;
+		std::uint32_t worldFrameCount = UINT32_MAX;
+		std::uint32_t claimedWorldFrame = UINT32_MAX;
+		bool previousWorldOriginValid = false;
+		std::uint32_t previousWorldOriginFrame = UINT32_MAX;
+		std::array<float, 3> previousWorldOrigin{};
+		std::uint32_t lastScreenWidth = 0;
+		std::uint32_t lastScreenHeight = 0;
 
 		std::unique_ptr<SharedTexture2D> xessOutputTexture;
 
 		static constexpr std::uint32_t kScaledTargetSpan = 101;
-		static constexpr std::uint32_t kHBAOMetaCount = 100;
 
 		struct HBAOSlot
 		{
@@ -188,20 +206,9 @@ namespace F4R_Upscaling
 		std::array<HBAOSlot, kScaledTargetSpan> hbaoBackedUp{};
 		std::array<bool, kScaledTargetSpan> hbaoMapped{};
 		std::array<D3D11_TEXTURE2D_DESC, kScaledTargetSpan> hbaoFullDesc{};
-		std::array<RE::BSGraphics::RenderTargetProperties, kHBAOMetaCount> hbaoSavedMeta{};
-		bool hbaoMetaHeld = false;
-		std::unique_ptr<Texture2D> hbaoDepth;
-		D3D11_TEXTURE2D_DESC hbaoDepthFullDesc{};
-		bool hbaoDepthDescribed = false;
-		ID3D11ShaderResourceView* hbaoDepthBackedUp = nullptr;
-		bool hbaoDepthMapped = false;
-		ID3D11ComputeShader* hbaoDepthShader = nullptr;
-		std::uint32_t hbaoDepthFrame = 0;
 		bool hbaoActive = false;
 		float hbaoCachedWidthRatio = 0.0f;
 		float hbaoCachedHeightRatio = 0.0f;
-		float hbaoSavedWidthRatio = 1.0f;
-		float hbaoSavedHeightRatio = 1.0f;
 		bool hbaoCacheValid = false;
 
 		std::array<ID3D11SamplerState*, 320> biasedSamplerStates{};
@@ -212,7 +219,6 @@ namespace F4R_Upscaling
 		static constexpr std::uint32_t kProxyTargetCount = 24;
 		static constexpr std::uint32_t kProxySRVSlotCount = 16;
 		static constexpr std::uint32_t kProxyTargetMetaCount = 100;
-		static constexpr std::uint32_t kProxyLearnFrames = 30;
 		static constexpr std::array<std::uint32_t, kProxyTargetCount> kProxyTargets = {
 			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferNormal),
 			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kGBufferEnvironment),
@@ -267,25 +273,24 @@ namespace F4R_Upscaling
 			ToRenderTargetIndex(RE::BSGraphics::RenderTargetID::kSSRBlurred1),
 		};
 
-		std::array<RE::BSGraphics::RenderTarget, kProxyTargetCount> savedScaledTargets{};
-		std::array<RE::BSGraphics::RenderTarget, kProxyTargetCount> proxyScaledTargets{};
-		std::array<RE::BSGraphics::RenderTargetProperties, kProxyTargetMetaCount> savedRenderTargetMeta{};
+		std::array<RE::BSGraphics::RenderTarget, kProxyTargetCount> fullScaledTargets{};
+		std::array<RE::BSGraphics::RenderTarget, kProxyTargetCount> scaledProxies{};
+		std::array<RE::BSGraphics::RenderTargetProperties, kProxyTargetMetaCount> fullRenderTargetMeta{};
 		ID3D11RenderTargetView* savedPassRTVs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
 		ID3D11DepthStencilView* savedPassDSV = nullptr;
 		bool scaledTargetsOverridden = false;
-		bool pendingReleaseScaledTargets = false;
 		bool scaledTargetsValid = false;
 		float scaledTargetWidthRatio = 0.0f;
 		float scaledTargetHeightRatio = 0.0f;
+		float priorScaledWidthRatio = -1.0f;
+		float priorScaledHeightRatio = -1.0f;
 		std::uint32_t scaledTargetScreenWidth = 0;
 		std::uint32_t scaledTargetScreenHeight = 0;
-		bool savedUseDynViewportAsDefault = true;
+		PassResolutionSnapshot savedPassResolution{};
 
-		bool seamVisited = false;
-
-		std::unique_ptr<Texture2D> depthOverrideTexture;
-		ID3D11ComputeShader* depthOverrideShader = nullptr;
-		ID3D11ShaderResourceView* depthOverrideBackup = nullptr;
+		std::unique_ptr<Texture2D> fullExtentDepthTexture;
+		ID3D11ComputeShader* fullExtentDepthShader = nullptr;
+		ID3D11ShaderResourceView* fullExtentDepthBackup = nullptr;
 		ID3D11ComputeShader* linearDepthShader = nullptr;
 		ID3D11Buffer* linearDepthCB = nullptr;
 
@@ -303,24 +308,21 @@ namespace F4R_Upscaling
 		float jitterX = 0.0f;
 		float jitterY = 0.0f;
 
-		float savedWidthRatio = 1.0f;
-		float savedHeightRatio = 1.0f;
 		float currentScale = 1.0f;
 
-		std::uint32_t depthOverrideFrame = 0;
+		std::uint32_t fullExtentDepthFrame = 0;
 
-		std::array<ProxyPassProfile, static_cast<std::size_t>(ProxyPass::Count)> proxyPassProfiles{};
-		std::uint32_t activeCopyInMask = 0;
-		std::uint32_t pendingObservedMask = 0;
-		ProxyPass activeProxyPass = ProxyPass::Count;
 		bool compositePassOpen = false;
-
 #if F4R_HAS_FSR3
 		std::unique_ptr<FidelityFX> fidelityFX;
 #endif
 
 	private:
+		bool CopyToMainRenderTarget(ID3D11Resource* a_source);
 		void RestoreHBAOState();
+		void ApplyScaledTargetMetadata(bool a_takeSnapshot);
+		void ApplyExtentOverride(bool a_takeMetadataSnapshot);
+		void SwapBoundSRVsToProxy(ID3D11DeviceContext* a_ctx);
 		void ReleaseProxyTargets();
 		void ReleasePooledSSLRTexture();
 

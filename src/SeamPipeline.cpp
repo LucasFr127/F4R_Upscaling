@@ -9,13 +9,14 @@
 #include "XeSS.hpp"
 #endif
 
-#include "Shaders/AboveWaterStencilUpscale.hpp"
-#include "Shaders/ChainInputsUpscale.hpp"
-#include "Shaders/DepthRefractionUpscale.hpp"
+#include "Shaders/WaterStencilNearestPS.hpp"
+#include "Shaders/ChainTargetsNearestPS.hpp"
+#include "Shaders/DepthRefractionResolvePS.hpp"
 #include "Shaders/MVFix.hpp"
-#include "Shaders/SanitizeColor.hpp"
-#include "Shaders/SeamInputPrepare.hpp"
-#include "Shaders/SeamUpscaleTriangle.hpp"
+#include "Shaders/FiniteColorRepairCS.hpp"
+#include "Shaders/SeamInputPackCS.hpp"
+#include "Shaders/FullscreenTriangleVS.hpp"
+#include "Shaders/EdgeClampUpscalePS.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,6 +25,8 @@
 namespace
 {
 	using namespace F4R_Upscaling;
+
+	constexpr std::uint32_t kMaxSpatialRecoveryRun = 30;
 
 	class OutputMergerScope
 	{
@@ -304,12 +307,44 @@ namespace F4R_Upscaling
 				}
 			}
 		}
+		if (!edgeClampTexture || !edgeClampTexture->rtv ||
+			stale(edgeClampTexture, a_width, a_height, a_colorTextureFormat, false)) {
+			edgeClampTexture.reset();
+			edgeClampTexture = std::make_unique<Texture2D>();
+			D3D11_TEXTURE2D_DESC clampDesc{};
+			clampDesc.Width = a_width;
+			clampDesc.Height = a_height;
+			clampDesc.MipLevels = 1;
+			clampDesc.ArraySize = 1;
+			clampDesc.Format = a_colorTextureFormat;
+			clampDesc.SampleDesc.Count = 1;
+			clampDesc.Usage = D3D11_USAGE_DEFAULT;
+			clampDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+			HRESULT hr = a_device->CreateTexture2D(&clampDesc, nullptr, &edgeClampTexture->resource);
+			if (SUCCEEDED(hr)) {
+				D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+				rtvDesc.Format = a_colorSrvFormat == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB ? DXGI_FORMAT_R8G8B8A8_UNORM : a_colorSrvFormat;
+				rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+				rtvDesc.Texture2D.MipSlice = 0;
+				hr = a_device->CreateRenderTargetView(edgeClampTexture->resource, &rtvDesc, &edgeClampTexture->rtv);
+			}
+			if (FAILED(hr)) {
+				F4R_Upscaling::g_logger->LogWarning("edgeClampTexture: creation failed hr=0x{:x}", static_cast<std::uint32_t>(hr));
+				edgeClampTexture.reset();
+			}
+		}
 
 		if (!seamPrepareCB) {
 			seamPrepareCB = detail::CreateConstantBuffer(a_device, "seamPrepareCB", sizeof(detail::SeamInputConstants));
 		}
 		if (!seamPrepareShader) {
-			seamPrepareShader = detail::CreateComputeShaderFromBytecode(kSeamInputPrepare, kSeamInputPrepareSize, a_device);
+			seamPrepareShader = detail::CreateComputeShaderFromBytecode(kSeamInputPack, kSeamInputPackSize, a_device);
+		}
+		if (!edgeClampShader) {
+			edgeClampShader = detail::CreatePixelShaderFromBytecode(kEdgeClampUpscale, kEdgeClampUpscaleSize, a_device);
+		}
+		if (!edgeClampCB) {
+			edgeClampCB = detail::CreateConstantBuffer(a_device, "edgeClampCB", sizeof(detail::EdgeClampConstants));
 		}
 		if (!seamViewDepthCB) {
 			seamViewDepthCB = detail::CreateConstantBuffer(a_device, "seamViewDepthCB", sizeof(detail::ViewDepthConstants));
@@ -317,7 +352,7 @@ namespace F4R_Upscaling
 		if (settings.method == Method::DLSS || settings.method == Method::XeSS) {
 			EnsureMotionVectorFixResources(a_device);
 			if (!sanitizeColorShader) {
-				sanitizeColorShader = detail::CreateComputeShaderFromBytecode(kSanitizeColor, kSanitizeColorSize, a_device);
+				sanitizeColorShader = detail::CreateComputeShaderFromBytecode(kFiniteColorRepair, kFiniteColorRepairSize, a_device);
 			}
 			if (!sanitizeColorCB) {
 				sanitizeColorCB = detail::CreateConstantBuffer(a_device, "sanitizeColorCB", sizeof(detail::ColorSanitizeConstants));
@@ -429,17 +464,17 @@ namespace F4R_Upscaling
 			}
 		}
 
-		if (!seamTriangleVS) {
-			seamTriangleVS = detail::CreateVertexShaderFromBytecode(kSeamUpscaleTriangle, kSeamUpscaleTriangleSize, a_device);
+		if (!fullscreenTriangleVS) {
+			fullscreenTriangleVS = detail::CreateVertexShaderFromBytecode(kFullscreenTriangle, kFullscreenTriangleSize, a_device);
 		}
 		if (!depthRefractionShader) {
-			depthRefractionShader = detail::CreatePixelShaderFromBytecode(kDepthRefractionUpscale, kDepthRefractionUpscaleSize, a_device);
+			depthRefractionShader = detail::CreatePixelShaderFromBytecode(kDepthRefractionResolve, kDepthRefractionResolveSize, a_device);
 		}
 		if (!aboveWaterStencilShader) {
-			aboveWaterStencilShader = detail::CreatePixelShaderFromBytecode(kAboveWaterStencilUpscale, kAboveWaterStencilUpscaleSize, a_device);
+			aboveWaterStencilShader = detail::CreatePixelShaderFromBytecode(kWaterStencilNearest, kWaterStencilNearestSize, a_device);
 		}
 		if (!chainInputsShader) {
-			chainInputsShader = detail::CreatePixelShaderFromBytecode(kChainInputsUpscale, kChainInputsUpscaleSize, a_device);
+			chainInputsShader = detail::CreatePixelShaderFromBytecode(kChainTargetsNearest, kChainTargetsNearestSize, a_device);
 		}
 		if (!seamResolveCB) {
 			seamResolveCB = detail::CreateConstantBuffer(a_device, "seamResolveCB", sizeof(detail::DepthResolveConstants));
@@ -621,8 +656,8 @@ namespace F4R_Upscaling
 		OutputMergerScope outputMerger(ctx);
 
 		detail::ColorSanitizeConstants sanitizeConstants{};
-		sanitizeConstants.samplingExtentX = static_cast<float>(a_width);
-		sanitizeConstants.samplingExtentY = static_cast<float>(a_height);
+		sanitizeConstants.activeExtentX = static_cast<float>(a_width);
+		sanitizeConstants.activeExtentY = static_cast<float>(a_height);
 		sanitizeConstants.jitterX = jitterX;
 		sanitizeConstants.jitterY = jitterY;
 		ctx->UpdateSubresource(sanitizeColorCB, 0, nullptr, &sanitizeConstants, 0, 0);
@@ -708,7 +743,7 @@ namespace F4R_Upscaling
 		auto& motionTarget = rendererData->renderTargets[motionSlot];
 		auto& materialTarget = rendererData->renderTargets[materialSlot];
 
-		if (!seamTriangleVS || !depthRefractionShader || !chainInputsShader || !seamResolveCB ||
+		if (!fullscreenTriangleVS || !depthRefractionShader || !chainInputsShader || !seamResolveCB ||
 			!seamLinearClamp || !seamRasterizer || !seamBlend || !seamDepthWriteState) {
 			return;
 		}
@@ -717,7 +752,7 @@ namespace F4R_Upscaling
 
 		ctx->IASetInputLayout(nullptr);
 		ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-		ctx->VSSetShader(seamTriangleVS, nullptr, 0);
+		ctx->VSSetShader(fullscreenTriangleVS, nullptr, 0);
 		const D3D11_VIEWPORT viewport{
 			0.0f, 0.0f,
 			static_cast<float>(state->screenWidth), static_cast<float>(state->screenHeight),
@@ -869,9 +904,9 @@ namespace F4R_Upscaling
 		ctx->OMSetRenderTargets(0, nullptr, nullptr);
 	}
 
-	bool Upscaling::CommitUpscaledScene(ID3D11Resource* a_providerOutput)
+	bool Upscaling::CopyToMainRenderTarget(ID3D11Resource* a_source)
 	{
-		if (!a_providerOutput) {
+		if (!a_source) {
 			return false;
 		}
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
@@ -888,8 +923,8 @@ namespace F4R_Upscaling
 		auto& liveTarget = rendererData->renderTargets[mainSlot];
 		if (liveTarget.texture) {
 			for (std::uint32_t i = 0; i < kProxyTargetCount; ++i) {
-				if (proxyScaledTargets[i].texture == liveTarget.texture && savedScaledTargets[i].texture) {
-					liveTarget = savedScaledTargets[i];
+				if (scaledProxies[i].texture == liveTarget.texture && fullScaledTargets[i].texture) {
+					liveTarget = fullScaledTargets[i];
 					F4R_Upscaling::g_logger->LogInformation("Seam publication: restored scaled proxy slot {} before publish", i);
 					break;
 				}
@@ -904,7 +939,7 @@ namespace F4R_Upscaling
 		D3D11_RESOURCE_DIMENSION destinationDim{};
 		destination->GetType(&destinationDim);
 		D3D11_RESOURCE_DIMENSION outputDim{};
-		a_providerOutput->GetType(&outputDim);
+		a_source->GetType(&outputDim);
 		if (destinationDim != D3D11_RESOURCE_DIMENSION_TEXTURE2D || outputDim != D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
 			F4R_Upscaling::g_logger->LogWarning(
 				"Seam publication: non-2D resource (destination={}, output={})",
@@ -914,7 +949,7 @@ namespace F4R_Upscaling
 		D3D11_TEXTURE2D_DESC destinationDesc{};
 		static_cast<ID3D11Texture2D*>(destination)->GetDesc(&destinationDesc);
 		D3D11_TEXTURE2D_DESC outputDesc{};
-		static_cast<ID3D11Texture2D*>(a_providerOutput)->GetDesc(&outputDesc);
+		static_cast<ID3D11Texture2D*>(a_source)->GetDesc(&outputDesc);
 		if (destinationDesc.Width != outputDesc.Width ||
 			destinationDesc.Height != outputDesc.Height ||
 			destinationDesc.Format != outputDesc.Format) {
@@ -929,15 +964,74 @@ namespace F4R_Upscaling
 		ID3D11DepthStencilView* savedDSV = nullptr;
 		ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRTVs, &savedDSV);
 		ctx->OMSetRenderTargets(0, nullptr, nullptr);
-		ctx->CopyResource(destination, a_providerOutput);
+		ctx->CopyResource(destination, a_source);
 		ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRTVs, savedDSV);
 		for (auto*& rtv : savedRTVs) {
 			SafeRelease(rtv);
 		}
 		SafeRelease(savedDSV);
 
-		seamPublicationDone = true;
 		return true;
+	}
+
+	bool Upscaling::CommitUpscaledScene(ID3D11Resource* a_providerOutput)
+	{
+		return CopyToMainRenderTarget(a_providerOutput);
+	}
+
+	bool Upscaling::RunSpatialRecovery(std::uint32_t a_renderWidth, std::uint32_t a_renderHeight)
+	{
+		auto* ctx = GetImmediateContext();
+		if (!ctx || a_renderWidth < 1 || a_renderHeight < 1) {
+			return false;
+		}
+		const bool pipelineReady =
+			seamColor && seamColor->resource && seamColor->srv &&
+			edgeClampTexture && edgeClampTexture->resource && edgeClampTexture->rtv &&
+			fullscreenTriangleVS && edgeClampShader && edgeClampCB &&
+			seamLinearClamp && seamRasterizer && seamBlend && seamDepthWriteState;
+		if (!pipelineReady) {
+			return false;
+		}
+
+		D3D11_TEXTURE2D_DESC targetDesc{};
+		edgeClampTexture->resource->GetDesc(&targetDesc);
+		if (a_renderWidth > targetDesc.Width || a_renderHeight > targetDesc.Height) {
+			return false;
+		}
+
+		detail::EdgeClampConstants constants{};
+		constants.activeExtentX = static_cast<float>(a_renderWidth);
+		constants.activeExtentY = static_cast<float>(a_renderHeight);
+		constants.jitterOffsetX = 0.0f;
+		constants.jitterOffsetY = 0.0f;
+		ctx->UpdateSubresource(edgeClampCB, 0, nullptr, &constants, 0, 0);
+
+		{
+			SavedPipelineState savedState(ctx);
+			ctx->IASetInputLayout(nullptr);
+			ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			ctx->VSSetShader(fullscreenTriangleVS, nullptr, 0);
+			const D3D11_VIEWPORT viewport{
+				0.0f, 0.0f,
+				static_cast<float>(targetDesc.Width), static_cast<float>(targetDesc.Height),
+				0.0f, 1.0f
+			};
+			ctx->RSSetViewports(1, &viewport);
+			ctx->RSSetState(seamRasterizer);
+			ctx->OMSetBlendState(seamBlend, nullptr, 0xFFFFFFFF);
+			ctx->OMSetDepthStencilState(seamDepthWriteState, 0);
+			ID3D11RenderTargetView* targetView = edgeClampTexture->rtv;
+			ctx->OMSetRenderTargets(1, &targetView, nullptr);
+			ctx->PSSetConstantBuffers(0, 1, &edgeClampCB);
+			ID3D11ShaderResourceView* source = seamColor->srv;
+			ctx->PSSetShaderResources(0, 1, &source);
+			ctx->PSSetSamplers(0, 1, &seamLinearClamp);
+			ctx->PSSetShader(edgeClampShader, nullptr, 0);
+			ctx->Draw(3, 0);
+		}
+
+		return CopyToMainRenderTarget(edgeClampTexture->resource);
 	}
 
 	bool Upscaling::RunSeamForRange(bool a_fullRange)
@@ -953,22 +1047,17 @@ namespace F4R_Upscaling
 			return false;
 		}
 
-		const std::uint32_t frame = state->frameCount;
-		if (seamFrameStamp == frame) {
+		if (!inImageSpaceScope) {
 			return false;
 		}
-		seamFrameStamp = frame;
-		seamPublicationDone = false;
+		runUpscalerThisFrame = uiFullEffectsPath && OwnsFrameState();
+		if (!runUpscalerThisFrame) {
+			return false;
+		}
 		providerOutputLatched = false;
 
-		if (!fullEffectsRangeLatch || !upsclEnabled ||
-			startupFrameGuard < 5 ||
-			(settings.method != Method::DLSS && settings.method != Method::FSR3 && settings.method != Method::XeSS)) {
-			return false;
-		}
-
-		std::uint32_t renderW = static_cast<std::uint32_t>(static_cast<float>(state->screenWidth) * GetDynamicWidthRatio(*rtMgr) + 0.5f);
-		std::uint32_t renderH = static_cast<std::uint32_t>(static_cast<float>(state->screenHeight) * GetDynamicHeightRatio(*rtMgr) + 0.5f);
+		std::uint32_t renderW = static_cast<std::uint32_t>(static_cast<float>(state->screenWidth) * currentScale);
+		std::uint32_t renderH = static_cast<std::uint32_t>(static_cast<float>(state->screenHeight) * currentScale);
 		if (renderW < 1) {
 			renderW = 1;
 		}
@@ -976,13 +1065,46 @@ namespace F4R_Upscaling
 			renderH = 1;
 		}
 
+		const auto finishSpatialRecovery = [&]() {
+			if (!RunSpatialRecovery(renderW, renderH)) {
+				return false;
+			}
+			RestoreChainBuffers(renderW, renderH);
+			ReturnChainToFullExtent();
+			providerOutputLatched = false;
+			OverrideVatsMask();
+			return true;
+		};
+		const auto noteSpatialRecovery = [&]() {
+			if (++spatialRecoveryRun >= kMaxSpatialRecoveryRun) {
+				QueueNativeFallback();
+				spatialRecoveryRun = 0;
+			}
+		};
+
 		QualityMode providerQuality = QualityMode::Native;
 		if (currentScale < 0.999f && settings.qualityMode != QualityMode::Native) {
 			providerQuality = settings.qualityMode;
 		}
 
 		if (!PrepareProviderInputs(renderW, renderH, settings.method)) {
+			ReturnChainToFullExtent();
+			QueueNativeFallback();
 			return false;
+		}
+
+		const bool captured = worldFrameValid && worldFrameCount == state->frameCount;
+		if (!captured) {
+			DiscardWorldFrame();
+		}
+		const bool worldFrame = captured && OwnWorldFrame(state->frameCount);
+		if (!worldFrame) {
+			if (!finishSpatialRecovery()) {
+				QueueNativeFallback();
+				ReturnChainToFullExtent();
+				return false;
+			}
+			return true;
 		}
 
 		ID3D11Resource* providerOutput = nullptr;
@@ -992,7 +1114,14 @@ namespace F4R_Upscaling
 			if (!seamColor || !seamColor->resource || !seamColor->srv ||
 				!seamMotion || !seamDepth ||
 				!dlssOutputTexture || !dlssOutputTexture->resource || !dlssOutputTexture->srv) {
-				return false;
+				if (!finishSpatialRecovery()) {
+					ReturnChainToFullExtent();
+					QueueNativeFallback();
+					providerOutputLatched = false;
+					return false;
+				}
+				noteSpatialRecovery();
+				return true;
 			}
 			if (!Streamline::GetSingleton().Evaluate(
 					seamColor->resource,
@@ -1003,7 +1132,14 @@ namespace F4R_Upscaling
 					seamTransparency ? seamTransparency->resource : nullptr,
 					reactiveMaskHint ? reactiveMaskHint->resource : nullptr,
 					jitterX, jitterY, renderW, renderH, providerQuality)) {
-				return false;
+				if (!finishSpatialRecovery()) {
+					ReturnChainToFullExtent();
+					QueueNativeFallback();
+					providerOutputLatched = false;
+					return false;
+				}
+				noteSpatialRecovery();
+				return true;
 			}
 			providerOutput = dlssOutputTexture->resource;
 			providerOutputView = dlssOutputTexture->srv;
@@ -1012,7 +1148,14 @@ namespace F4R_Upscaling
 #if F4R_HAS_FSR3
 		if (settings.method == Method::FSR3) {
 			if (!fidelityFX || !seamColor || !seamColor->resource) {
-				return false;
+				if (!finishSpatialRecovery()) {
+					ReturnChainToFullExtent();
+					QueueNativeFallback();
+					providerOutputLatched = false;
+					return false;
+				}
+				noteSpatialRecovery();
+				return true;
 			}
 			providerOutput = fidelityFX->Apply(
 				seamColor->resource,
@@ -1020,7 +1163,14 @@ namespace F4R_Upscaling
 				seamMotion ? seamMotion->resource : nullptr,
 				jitterX, jitterY, renderW, renderH);
 			if (!providerOutput) {
-				return false;
+				if (!finishSpatialRecovery()) {
+					ReturnChainToFullExtent();
+					QueueNativeFallback();
+					providerOutputLatched = false;
+					return false;
+				}
+				noteSpatialRecovery();
+				return true;
 			}
 		}
 #endif
@@ -1030,7 +1180,14 @@ namespace F4R_Upscaling
 				!seamMotion || !seamMotion->resource ||
 				!seamDepth || !seamDepth->resource ||
 				!xessOutputTexture || !xessOutputTexture->resource || !xessOutputTexture->srv) {
-				return false;
+				if (!finishSpatialRecovery()) {
+					ReturnChainToFullExtent();
+					QueueNativeFallback();
+					providerOutputLatched = false;
+					return false;
+				}
+				noteSpatialRecovery();
+				return true;
 			}
 			if (!XeSS::GetSingleton().Execute(
 					seamColor->resource,
@@ -1039,7 +1196,14 @@ namespace F4R_Upscaling
 					xessOutputTexture.get(),
 					jitterX, jitterY, renderW, renderH,
 					resetHistory ? 1u : 0u)) {
-				return false;
+				if (!finishSpatialRecovery()) {
+					ReturnChainToFullExtent();
+					QueueNativeFallback();
+					providerOutputLatched = false;
+					return false;
+				}
+				noteSpatialRecovery();
+				return true;
 			}
 			providerOutput = xessOutputTexture->resource;
 			providerOutputView = xessOutputTexture->srv;
@@ -1047,7 +1211,14 @@ namespace F4R_Upscaling
 #endif
 
 		if (!providerOutput) {
-			return false;
+			if (!finishSpatialRecovery()) {
+				ReturnChainToFullExtent();
+				QueueNativeFallback();
+				providerOutputLatched = false;
+				return false;
+			}
+			noteSpatialRecovery();
+			return true;
 		}
 
 		ID3D11Resource* publicationOutput = providerOutput;
@@ -1070,12 +1241,22 @@ namespace F4R_Upscaling
 
 		RestoreChainBuffers(renderW, renderH);
 		if (!CommitUpscaledScene(publicationOutput)) {
-			return false;
+			if (!RunSpatialRecovery(renderW, renderH)) {
+				ReturnChainToFullExtent();
+				QueueNativeFallback();
+				providerOutputLatched = false;
+				return false;
+			}
+			ReturnChainToFullExtent();
+			providerOutputLatched = false;
+			OverrideVatsMask();
+			noteSpatialRecovery();
+			return true;
 		}
 
 		resetHistory = false;
-		seamRanThisRange = true;
 		providerOutputLatched = true;
+		spatialRecoveryRun = 0;
 		ReturnChainToFullExtent();
 		OverrideVatsMask();
 		return true;
@@ -1089,10 +1270,6 @@ namespace F4R_Upscaling
 		state.offsetX = 0.0f;
 		state.offsetY = 0.0f;
 		rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
-		currentScale = 1.0f;
-
-		rtMgr.SetUseDynamicResolutionViewportAsDefaultViewport(false);
-		rtMgr.SetCurrentViewportForceToRenderTargetDimensions();
 
 		if (!chainTriangleAtUnit) {
 			auto* imageSpaceManager = RE::ImageSpaceManager::GetSingleton();
@@ -1156,21 +1333,23 @@ namespace F4R_Upscaling
 		vatsMaskOverridden = false;
 	}
 
-	void Upscaling::SettleSeamBeforeUI()
+	void Upscaling::FinishSeamBeforeUI()
 	{
-		if (auto* state = RE::BSGraphics::State::GetSingleton()) {
-			state->SetTAAState(settings.method == Method::Off || !providerOutputLatched ?
-				RE::BSGraphics::TAA_STATE::Enabled :
-				RE::BSGraphics::TAA_STATE::Disabled);
-		}
-		if (!seamPublicationDone) {
+		auto* state = RE::BSGraphics::State::GetSingleton();
+		if (!state) {
 			return;
 		}
-		ReinstateVatsMask();
-
-		auto& state = *RE::BSGraphics::State::GetSingleton();
-		state.offsetX = 0.0f;
-		state.offsetY = 0.0f;
+		if (!inImageSpaceScope) {
+			return;
+		}
+		if (!runUpscalerThisFrame) {
+			return;
+		}
+		state->offsetX = 0.0f;
+		state->offsetY = 0.0f;
+		state->SetTAAState(settings.method == Method::Off || !providerOutputLatched ?
+			RE::BSGraphics::TAA_STATE::Enabled :
+			RE::BSGraphics::TAA_STATE::Disabled);
 	}
 
 	void Upscaling::ReleaseSeamResources()
@@ -1181,6 +1360,7 @@ namespace F4R_Upscaling
 		seamTransparency.reset();
 		reactiveMaskHint.reset();
 		seamSharpenTexture.reset();
+		edgeClampTexture.reset();
 		chainDepthCopy.reset();
 		chainRefractionCopy.reset();
 		chainMotionCopy.reset();
@@ -1193,12 +1373,14 @@ namespace F4R_Upscaling
 		SafeRelease(sanitizeColorCB);
 		SafeRelease(seamMvFixCB);
 		SafeRelease(seamViewDepthCB);
-		SafeRelease(seamTriangleVS);
+		SafeRelease(fullscreenTriangleVS);
 		SafeRelease(depthRefractionShader);
 		SafeRelease(aboveWaterStencilShader);
 		SafeRelease(chainInputsShader);
+		SafeRelease(edgeClampShader);
 		SafeRelease(seamResolveCB);
 		SafeRelease(seamNearestCB);
+		SafeRelease(edgeClampCB);
 		SafeRelease(seamLinearClamp);
 		SafeRelease(seamRasterizer);
 		SafeRelease(seamBlend);
@@ -1207,10 +1389,6 @@ namespace F4R_Upscaling
 		vatsMaskOriginal = {};
 		vatsMaskOverridden = false;
 		vatsMaskWritten = false;
-		seamPublicationDone = false;
 		providerOutputLatched = false;
-		seamRanThisRange = false;
-		fullEffectsRangeLatch = false;
-		seamFrameStamp = UINT32_MAX;
 	}
 }

@@ -8,33 +8,12 @@ namespace F4R_Upscaling
 	{
 		sslrPassOpen = false;
 		compositePassOpen = false;
-		PopFullExtentDepth();
+		UnstageExtentDepth();
 		PopUnitScreenTriangle();
 		ReleasePooledSSLRProxy();
 		ReleasePooledSSLRTexture();
 		if (scaledTargetsOverridden) {
-			auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
-			auto& rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
-			if (rendererData) {
-				for (std::uint32_t i = 0; i < kProxyTargetCount; ++i) {
-					const std::uint32_t slot = ResolveRenderTargetID(kProxyTargets[i]);
-					if (slot >= rendererData->renderTargets.size()) {
-						continue;
-					}
-					auto* proxyTexture = reinterpret_cast<ID3D11Texture2D*>(proxyScaledTargets[i].texture);
-					auto& live = rendererData->renderTargets[slot];
-					if (proxyTexture &&
-						live.texture == reinterpret_cast<REX::W32::ID3D11Texture2D*>(proxyTexture) &&
-						savedScaledTargets[i].texture) {
-						live = savedScaledTargets[i];
-					}
-				}
-				for (std::uint32_t i = 0; i < kProxyTargetMetaCount; ++i) {
-					rtMgr.renderTargetDataArray[i] = savedRenderTargetMeta[i];
-				}
-				SetDynamicViewportDefault(rtMgr, savedUseDynViewportAsDefault);
-			}
-			scaledTargetsOverridden = false;
+			CancelExtentPhase();
 		}
 		bool hasSavedPassTargets = false;
 		for (std::uint32_t i = 0; i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) {
@@ -63,13 +42,13 @@ namespace F4R_Upscaling
 		scaledTargetHeightRatio = 0.0f;
 		scaledTargetScreenWidth = 0;
 		scaledTargetScreenHeight = 0;
-		depthOverrideTexture.reset();
+		fullExtentDepthTexture.reset();
 	}
 
 	void Upscaling::ReleaseProxyTargets()
 	{
 		for (std::uint32_t i = 0; i < kProxyTargetCount; ++i) {
-			auto& proxy = proxyScaledTargets[i];
+			auto& proxy = scaledProxies[i];
 			if (proxy.uaView) {
 				reinterpret_cast<ID3D11UnorderedAccessView*>(proxy.uaView)->Release();
 			}
@@ -83,14 +62,23 @@ namespace F4R_Upscaling
 				reinterpret_cast<ID3D11Texture2D*>(proxy.texture)->Release();
 			}
 			proxy = {};
-			savedScaledTargets[i] = {};
+			fullScaledTargets[i] = {};
 		}
 	}
 
-	void Upscaling::UpdateScaledTargets(float a_widthRatio, float a_heightRatio)
+	void Upscaling::RebuildScaledProxies(float a_widthRatio, float a_heightRatio)
 	{
+		if (a_widthRatio == priorScaledWidthRatio && a_heightRatio == priorScaledHeightRatio && scaledTargetsValid) {
+			return;
+		}
+		if (scaledTargetsOverridden) {
+			CancelExtentPhase();
+		}
+		priorScaledWidthRatio = a_widthRatio;
+		priorScaledHeightRatio = a_heightRatio;
+
 		if (a_widthRatio >= 0.999f && a_heightRatio >= 0.999f) {
-			if (scaledTargetsValid || scaledTargetsOverridden) {
+			if (scaledTargetsValid) {
 				ReleaseScaledTargets();
 			}
 			return;
@@ -144,8 +132,8 @@ namespace F4R_Upscaling
 				reinterpret_cast<ID3D11UnorderedAccessView*>(original.uaView)->GetDesc(&uaViewDesc);
 			}
 
-			auto& proxy = proxyScaledTargets[i];
-			auto& saved = savedScaledTargets[i];
+			auto& proxy = scaledProxies[i];
+			auto& saved = fullScaledTargets[i];
 			saved = original;
 			proxy = {};
 			proxy.copyTexture = original.copyTexture;

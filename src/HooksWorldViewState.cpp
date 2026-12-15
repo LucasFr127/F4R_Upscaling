@@ -8,13 +8,13 @@ namespace
 	using namespace RE::BSGraphics;
 	using namespace F4R_Upscaling;
 
-	using SetUseDynViewportAsDefaultFunc = void(RE::BSGraphics::RenderTargetManager*, bool);
-	SetUseDynViewportAsDefaultFunc* g_originalSetUseDynViewportAsDefault = nullptr;
+	using SetViewportDefaultFunc = void(RE::BSGraphics::RenderTargetManager*, bool);
+	SetViewportDefaultFunc* g_originalViewportDefault = nullptr;
 
-	void Hook_SetUseDynViewportAsDefault(RE::BSGraphics::RenderTargetManager* a_this, bool a_enabled)
+	void Hook_DrawWorldBegin_ViewportDefault(RE::BSGraphics::RenderTargetManager* a_this, bool a_enabled)
 	{
 		auto& up = Upscaling::GetSingleton();
-		g_originalSetUseDynViewportAsDefault(a_this, up.upsclEnabled ? true : a_enabled);
+		g_originalViewportDefault(a_this, up.upsclEnabled ? true : a_enabled);
 	}
 
 	using UpdateTemporalDataFunc = void(RE::BSGraphics::State*);
@@ -22,7 +22,13 @@ namespace
 
 	void Hook_UpdateTemporalData(RE::BSGraphics::State* a_state)
 	{
-		Upscaling::GetSingleton().ConfigureTemporalState();
+		auto& up = Upscaling::GetSingleton();
+		if (up.nativeFallbackPending) {
+			up.nativeFallbackPending = false;
+			up.nativeFallbackLatched = true;
+			up.ReleaseFrameStateToNative();
+		}
+		up.ConfigureTemporalState();
 		g_originalUpdateTemporalData(a_state);
 	}
 
@@ -43,13 +49,13 @@ namespace F4R_Upscaling
 		const auto viewportCall = ResolveAddr(RE::ID::DrawWorld::Begin, 0x26, RE::ID::DrawWorld::Begin, 0x26);
 		const auto viewportTarget = REL::Relocation{ RE::ID::BSGraphics::RenderTargetManager::SetUseDynamicResolutionViewportAsDefaultViewport }.GetAddress();
 		if (CallsInto(viewportCall, viewportTarget)) {
-			auto result = F4SE::GetTrampoline()->WriteCall5(viewportCall, reinterpret_cast<std::uintptr_t>(&Hook_SetUseDynViewportAsDefault));
-			g_originalSetUseDynViewportAsDefault = reinterpret_cast<SetUseDynViewportAsDefaultFunc*>(result);
-			LogHookResult("DrawWorldBegin_SetDynamicViewport", result);
+			auto result = F4SE::GetTrampoline()->WriteCall5(viewportCall, reinterpret_cast<std::uintptr_t>(&Hook_DrawWorldBegin_ViewportDefault));
+			g_originalViewportDefault = reinterpret_cast<SetViewportDefaultFunc*>(result);
+			LogHookResult("DrawWorldBegin_ViewportDefault", result);
 		}
 		else {
 			F4R_Upscaling::g_logger->LogWarning(
-				"DrawWorldBegin_SetDynamicViewport: call site 0x{:X} does not target the expected function; skipping",
+				"DrawWorldBegin_ViewportDefault: call site 0x{:X} does not target the expected function; skipping",
 				viewportCall);
 		}
 
