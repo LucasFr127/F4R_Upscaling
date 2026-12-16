@@ -1081,9 +1081,19 @@ namespace F4R_Upscaling
 				spatialRecoveryRun = 0;
 			}
 		};
+		const auto recoverSpatialOrFail = [&]() {
+			if (!finishSpatialRecovery()) {
+				ReturnChainToFullExtent();
+				QueueNativeFallback();
+				providerOutputLatched = false;
+				return false;
+			}
+			noteSpatialRecovery();
+			return true;
+		};
 
 		QualityMode providerQuality = QualityMode::Native;
-		if (currentScale < 0.999f && settings.qualityMode != QualityMode::Native) {
+		if (IsScaledScale(currentScale) && settings.qualityMode != QualityMode::Native) {
 			providerQuality = settings.qualityMode;
 		}
 
@@ -1114,32 +1124,17 @@ namespace F4R_Upscaling
 			if (!seamColor || !seamColor->resource || !seamColor->srv ||
 				!seamMotion || !seamDepth ||
 				!dlssOutputTexture || !dlssOutputTexture->resource || !dlssOutputTexture->srv) {
-				if (!finishSpatialRecovery()) {
-					ReturnChainToFullExtent();
-					QueueNativeFallback();
-					providerOutputLatched = false;
-					return false;
-				}
-				noteSpatialRecovery();
-				return true;
+				return recoverSpatialOrFail();
 			}
 			if (!Streamline::GetSingleton().Evaluate(
 					seamColor->resource,
-					seamColor->srv,
 					dlssOutputTexture->resource,
 					seamMotion->resource,
 					seamDepth->resource,
 					seamTransparency ? seamTransparency->resource : nullptr,
 					reactiveMaskHint ? reactiveMaskHint->resource : nullptr,
 					jitterX, jitterY, renderW, renderH, providerQuality)) {
-				if (!finishSpatialRecovery()) {
-					ReturnChainToFullExtent();
-					QueueNativeFallback();
-					providerOutputLatched = false;
-					return false;
-				}
-				noteSpatialRecovery();
-				return true;
+				return recoverSpatialOrFail();
 			}
 			providerOutput = dlssOutputTexture->resource;
 			providerOutputView = dlssOutputTexture->srv;
@@ -1147,30 +1142,18 @@ namespace F4R_Upscaling
 #endif
 #if F4R_HAS_FSR3
 		if (settings.method == Method::FSR3) {
-			if (!fidelityFX || !seamColor || !seamColor->resource) {
-				if (!finishSpatialRecovery()) {
-					ReturnChainToFullExtent();
-					QueueNativeFallback();
-					providerOutputLatched = false;
-					return false;
-				}
-				noteSpatialRecovery();
-				return true;
+			if (!fidelityFX || !seamColor || !seamColor->resource ||
+				!fsrOutputTexture || !fsrOutputTexture->resource) {
+				return recoverSpatialOrFail();
 			}
 			providerOutput = fidelityFX->Apply(
 				seamColor->resource,
+				fsrOutputTexture->resource,
 				seamDepth ? seamDepth->resource : nullptr,
 				seamMotion ? seamMotion->resource : nullptr,
 				jitterX, jitterY, renderW, renderH);
 			if (!providerOutput) {
-				if (!finishSpatialRecovery()) {
-					ReturnChainToFullExtent();
-					QueueNativeFallback();
-					providerOutputLatched = false;
-					return false;
-				}
-				noteSpatialRecovery();
-				return true;
+				return recoverSpatialOrFail();
 			}
 		}
 #endif
@@ -1180,14 +1163,7 @@ namespace F4R_Upscaling
 				!seamMotion || !seamMotion->resource ||
 				!seamDepth || !seamDepth->resource ||
 				!xessOutputTexture || !xessOutputTexture->resource || !xessOutputTexture->srv) {
-				if (!finishSpatialRecovery()) {
-					ReturnChainToFullExtent();
-					QueueNativeFallback();
-					providerOutputLatched = false;
-					return false;
-				}
-				noteSpatialRecovery();
-				return true;
+				return recoverSpatialOrFail();
 			}
 			if (!XeSS::GetSingleton().Execute(
 					seamColor->resource,
@@ -1196,14 +1172,7 @@ namespace F4R_Upscaling
 					xessOutputTexture.get(),
 					jitterX, jitterY, renderW, renderH,
 					resetHistory ? 1u : 0u)) {
-				if (!finishSpatialRecovery()) {
-					ReturnChainToFullExtent();
-					QueueNativeFallback();
-					providerOutputLatched = false;
-					return false;
-				}
-				noteSpatialRecovery();
-				return true;
+				return recoverSpatialOrFail();
 			}
 			providerOutput = xessOutputTexture->resource;
 			providerOutputView = xessOutputTexture->srv;
@@ -1211,14 +1180,7 @@ namespace F4R_Upscaling
 #endif
 
 		if (!providerOutput) {
-			if (!finishSpatialRecovery()) {
-				ReturnChainToFullExtent();
-				QueueNativeFallback();
-				providerOutputLatched = false;
-				return false;
-			}
-			noteSpatialRecovery();
-			return true;
+			return recoverSpatialOrFail();
 		}
 
 		ID3D11Resource* publicationOutput = providerOutput;
@@ -1267,9 +1229,8 @@ namespace F4R_Upscaling
 		auto& rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
 		auto& state = *RE::BSGraphics::State::GetSingleton();
 
-		state.offsetX = 0.0f;
-		state.offsetY = 0.0f;
-		rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
+		ResetJitterOffsets(state);
+		DropDynamicResolutionToFullExtent(rtMgr);
 
 		if (!chainTriangleAtUnit) {
 			auto* imageSpaceManager = RE::ImageSpaceManager::GetSingleton();
@@ -1345,8 +1306,7 @@ namespace F4R_Upscaling
 		if (!runUpscalerThisFrame) {
 			return;
 		}
-		state->offsetX = 0.0f;
-		state->offsetY = 0.0f;
+		ResetJitterOffsets(*state);
 		state->SetTAAState(!providerOutputLatched ?
 			RE::BSGraphics::TAA_STATE::Enabled :
 			RE::BSGraphics::TAA_STATE::Disabled);

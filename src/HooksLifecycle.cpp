@@ -16,7 +16,7 @@ namespace
 		g_originalLoading_ResetDynamicResolution();
 
 		auto& rtMgr = *RenderTargetManager::GetSingleton();
-		rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
+		DropDynamicResolutionToFullExtent(rtMgr);
 		auto& up = Upscaling::GetSingleton();
 		up.RequestReset();
 		up.ReleaseHBAOCache();

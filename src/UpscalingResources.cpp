@@ -126,6 +126,7 @@ namespace F4R_Upscaling
 			}
 			dlssOutputTexture.reset();
 #if F4R_HAS_FSR3
+			fsrOutputTexture.reset();
 			fidelityFX.reset();
 #endif
 #if F4R_HAS_XESS
@@ -185,11 +186,40 @@ namespace F4R_Upscaling
 
 #if F4R_HAS_FSR3
 		if (method == Method::FSR3) {
+			if (!fsrOutputTexture) {
+				fsrOutputTexture = std::make_unique<Texture2D>();
+				D3D11_TEXTURE2D_DESC texDesc = {};
+				texDesc.Width = chainWidth;
+				texDesc.Height = chainHeight;
+				texDesc.MipLevels = 1;
+				texDesc.ArraySize = 1;
+				texDesc.Format = chainFormat;
+				texDesc.SampleDesc.Count = 1;
+				texDesc.Usage = D3D11_USAGE_DEFAULT;
+				texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
+				HRESULT hr = device->CreateTexture2D(&texDesc, nullptr, &fsrOutputTexture->resource);
+				if (FAILED(hr)) {
+					F4R_Upscaling::g_logger->LogError("CreateTexture2D(fsrOutputTexture) failed hr=0x{:x}", static_cast<std::uint32_t>(hr));
+					fsrOutputTexture.reset();
+					return;
+				}
+
+				D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
+				srvDesc.Format = chainTypedFormat;
+				srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+				srvDesc.Texture2D.MipLevels = 1;
+				hr = device->CreateShaderResourceView(fsrOutputTexture->resource, &srvDesc, &fsrOutputTexture->srv);
+				if (FAILED(hr)) {
+					F4R_Upscaling::g_logger->LogError("CreateShaderResourceView(fsrOutputTexture) failed hr=0x{:x}", static_cast<std::uint32_t>(hr));
+					fsrOutputTexture.reset();
+					return;
+				}
+			}
 			fidelityFX = std::make_unique<FidelityFX>();
 			if (!fidelityFX->CreateFSRResources(
 					device,
 					state.screenWidth, state.screenHeight,
-					backBufferFormat, IsHDRColorFormat(typedFormat))) {
+					backBufferFormat)) {
 				F4R_Upscaling::g_logger->LogError("EnsureUpscalerResources: CreateFSRResources failed");
 				fidelityFX.reset();
 			}
@@ -212,7 +242,7 @@ namespace F4R_Upscaling
 				xess.TeardownD3D12();
 				upsclEnabled = false;
 				currentScale = 1.0f;
-				rtMgrFb.SetDynamicResolutionState(1.0f, 1.0f, false);
+				DropDynamicResolutionToFullExtent(rtMgrFb);
 				rtMgrFb.SetCurrentViewportForceToRenderTargetDimensions();
 				resetHistory = true;
 			};
@@ -258,9 +288,8 @@ namespace F4R_Upscaling
 				F4R_Upscaling::g_logger->LogInformation("ENB forces Native for XeSS");
 			}
 
-			const bool xessHdrInput = IsHDRColorFormat(typedFormat);
 			if (!xess.initialized) {
-				if (!xess.CreateContext(width, height, xessQualityMode, xessHdrInput)) {
+				if (!xess.CreateContext(width, height, xessQualityMode)) {
 					fallbackNative("context creation failed");
 					return;
 				}
@@ -268,7 +297,7 @@ namespace F4R_Upscaling
 			}
 			else if (cachedQuality != xessQualityMode) {
 				xess.DestroyContext();
-				if (!xess.CreateContext(width, height, xessQualityMode, xessHdrInput)) {
+				if (!xess.CreateContext(width, height, xessQualityMode)) {
 					fallbackNative("context creation failed");
 					return;
 				}
@@ -286,5 +315,7 @@ namespace F4R_Upscaling
 		cachedHeight = state.screenHeight;
 		cachedFormat = backBufferFormat;
 		cachedMethod = settings.method;
+		F4R_Upscaling::g_logger->LogInformation("Scene Color: {}", DxgiFormatName(chainTypedFormat));
+		F4R_Upscaling::g_logger->LogInformation("Frame Buffer: {}", DxgiFormatName(backBufferFormat));
 	}
 }

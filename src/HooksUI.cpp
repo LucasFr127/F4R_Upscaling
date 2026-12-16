@@ -18,7 +18,7 @@ namespace
 			}
 			return;
 		}
-		FullResRenderScope scope{ Upscaling::GetSingleton().upsclEnabled && Upscaling::GetSingleton().currentScale < 0.999f && IsPipboyRenderTarget(*a_this) };
+		FullResRenderScope scope{ Upscaling::GetSingleton().upsclEnabled && IsScaledScale(Upscaling::GetSingleton().currentScale) && IsPipboyRenderTarget(*a_this) };
 		if (g_originalPipboyMenu_Render) {
 			g_originalPipboyMenu_Render(a_this);
 		}

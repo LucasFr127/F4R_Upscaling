@@ -15,6 +15,22 @@
 
 namespace F4R_Upscaling
 {
+	namespace
+	{
+		constexpr float kSharpnessMin = 0.0f;
+		constexpr float kSharpnessMax = 1.0f;
+		constexpr float kQualityScaleMin = 0.60f;
+		constexpr float kQualityScaleMax = 0.67f;
+		constexpr float kBalancedScaleMin = 0.55f;
+		constexpr float kBalancedScaleMax = 0.62f;
+		constexpr float kPerformanceScaleMin = 0.50f;
+		constexpr float kPerformanceScaleMax = 0.55f;
+		constexpr float kMipBiasMin = -2.0f;
+		constexpr float kMipBiasMax = 0.0f;
+		constexpr float kReflexFPSLimitMin = 20.0f;
+		constexpr float kReflexFPSLimitMax = 240.0f;
+	}
+
 	void Upscaling::LoadSettings()
 	{
 		auto& config = Config::GetSingleton();
@@ -28,23 +44,23 @@ const auto rawMethod = config.GetInt("Settings", "iMethod", static_cast<std::int
 		}
 	}
 
-		settings.sharpness = std::clamp(config.GetFloat("Settings", "fSharpness", settings.sharpness), 0.0f, 1.0f);
+		settings.sharpness = std::clamp(config.GetFloat("Settings", "fSharpness", settings.sharpness), kSharpnessMin, kSharpnessMax);
 		const auto rawQuality = config.GetInt("Settings", "iQualityMode", static_cast<std::int32_t>(settings.qualityMode));
 	if (rawQuality >= 0 && rawQuality <= 3) {
 		settings.qualityMode = static_cast<QualityMode>(rawQuality);
 	}
 
-settings.qualityScale = std::clamp(config.GetFloat("Settings", "fQualityScale", settings.qualityScale), 0.60f, 0.67f);
-	settings.balancedScale = std::clamp(config.GetFloat("Settings", "fBalancedScale", settings.balancedScale), 0.55f, 0.62f);
-	settings.performanceScale = std::clamp(config.GetFloat("Settings", "fPerformanceScale", settings.performanceScale), 0.50f, 0.55f);
+settings.qualityScale = std::clamp(config.GetFloat("Settings", "fQualityScale", settings.qualityScale), kQualityScaleMin, kQualityScaleMax);
+	settings.balancedScale = std::clamp(config.GetFloat("Settings", "fBalancedScale", settings.balancedScale), kBalancedScaleMin, kBalancedScaleMax);
+	settings.performanceScale = std::clamp(config.GetFloat("Settings", "fPerformanceScale", settings.performanceScale), kPerformanceScaleMin, kPerformanceScaleMax);
 
-		settings.anisotropicMipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBias", settings.anisotropicMipBias), -2.0f, 0.0f);
+		settings.anisotropicMipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBias", settings.anisotropicMipBias), kMipBiasMin, kMipBiasMax);
 
 if constexpr (kHasDLSS) {
 		settings.enableReflex = config.GetBool("Settings", "bEnableReflex", settings.enableReflex);
 		settings.reflexBoost = config.GetBool("Settings", "bReflexBoost", settings.reflexBoost);
 		settings.reflexUseFPSLimit = config.GetBool("Settings", "bReflexUseFPSLimit", settings.reflexUseFPSLimit);
-		settings.reflexFPSLimit = std::clamp(config.GetFloat("Settings", "fReflexFPSLimit", settings.reflexFPSLimit), 20.0f, 240.0f);
+		settings.reflexFPSLimit = std::clamp(config.GetFloat("Settings", "fReflexFPSLimit", settings.reflexFPSLimit), kReflexFPSLimitMin, kReflexFPSLimitMax);
 
 			const auto rawPreset = config.GetInt("Settings", "iDLSSPreset", static_cast<std::int32_t>(settings.dlssPreset));
 			if (rawPreset >= 0 && rawPreset <= 3) {
@@ -162,7 +178,7 @@ if constexpr (kBackendCount > 1) {
 		std::string reflexDesc;
 		std::string scalesDesc;
 
-const float sharpness = std::clamp(config.GetFloat("Settings", "fSharpness", settings.sharpness), 0.0f, 1.0f);
+const float sharpness = std::clamp(config.GetFloat("Settings", "fSharpness", settings.sharpness), kSharpnessMin, kSharpnessMax);
 	if (sharpness != settings.sharpness) {
 		settings.sharpness = sharpness;
 		sharpnessChanged = true;
@@ -178,19 +194,19 @@ const float sharpness = std::clamp(config.GetFloat("Settings", "fSharpness", set
 		qualityChanged = true;
 	}
 
-const float qualityScale = std::clamp(config.GetFloat("Settings", "fQualityScale", settings.qualityScale), 0.60f, 0.67f);
+const float qualityScale = std::clamp(config.GetFloat("Settings", "fQualityScale", settings.qualityScale), kQualityScaleMin, kQualityScaleMax);
 	if (qualityScale != settings.qualityScale) {
 		settings.qualityScale = qualityScale;
 		scalesChanged = true;
 	}
 
-	const float balancedScale = std::clamp(config.GetFloat("Settings", "fBalancedScale", settings.balancedScale), 0.55f, 0.62f);
+	const float balancedScale = std::clamp(config.GetFloat("Settings", "fBalancedScale", settings.balancedScale), kBalancedScaleMin, kBalancedScaleMax);
 	if (balancedScale != settings.balancedScale) {
 		settings.balancedScale = balancedScale;
 		scalesChanged = true;
 	}
 
-	const float performanceScale = std::clamp(config.GetFloat("Settings", "fPerformanceScale", settings.performanceScale), 0.50f, 0.55f);
+	const float performanceScale = std::clamp(config.GetFloat("Settings", "fPerformanceScale", settings.performanceScale), kPerformanceScaleMin, kPerformanceScaleMax);
 	if (performanceScale != settings.performanceScale) {
 		settings.performanceScale = performanceScale;
 		scalesChanged = true;
@@ -206,7 +222,7 @@ const float qualityScale = std::clamp(config.GetFloat("Settings", "fQualityScale
 const bool reflexEnabled = config.GetBool("Settings", "bEnableReflex", settings.enableReflex);
 	const bool reflexBoost = config.GetBool("Settings", "bReflexBoost", settings.reflexBoost);
 	const bool reflexUseLimit = config.GetBool("Settings", "bReflexUseFPSLimit", settings.reflexUseFPSLimit);
-	const float reflexFPSLimit = std::clamp(config.GetFloat("Settings", "fReflexFPSLimit", settings.reflexFPSLimit), 20.0f, 240.0f);
+	const float reflexFPSLimit = std::clamp(config.GetFloat("Settings", "fReflexFPSLimit", settings.reflexFPSLimit), kReflexFPSLimitMin, kReflexFPSLimitMax);
 
 	reflexChanged = (reflexEnabled != settings.enableReflex) ||
 					(reflexBoost != settings.reflexBoost) ||
@@ -234,7 +250,7 @@ const bool reflexEnabled = config.GetBool("Settings", "bEnableReflex", settings.
 			}
 		}
 
-const float mipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBias", settings.anisotropicMipBias), -2.0f, 0.0f);
+const float mipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBias", settings.anisotropicMipBias), kMipBiasMin, kMipBiasMax);
 	if (mipBias != settings.anisotropicMipBias) {
 		settings.anisotropicMipBias = mipBias;
 			mipBiasChanged = true;
@@ -333,11 +349,10 @@ const float mipBias = std::clamp(config.GetFloat("Settings", "fAnisotropicMipBia
 	void Upscaling::ReturnToVanilla()
 	{
 		auto& rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
-		rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
+		DropDynamicResolutionToFullExtent(rtMgr);
 
 		auto& state = *RE::BSGraphics::State::GetSingleton();
-		state.offsetX = 0.0f;
-		state.offsetY = 0.0f;
+		ResetJitterOffsets(state);
 
 		samplerBiasActive = false;
 		samplerCacheValid = false;

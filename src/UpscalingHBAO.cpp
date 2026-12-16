@@ -6,11 +6,11 @@ namespace F4R_Upscaling
 {
 	bool Upscaling::EnterHBAO()
 	{
-		if (!upsclEnabled || currentScale >= 0.999f) {
+		if (!upsclEnabled || IsFullExtentScale(currentScale)) {
 			return false;
 		}
 		auto& rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
-		if (GetDynamicWidthRatio(rtMgr) >= 0.999f && GetDynamicHeightRatio(rtMgr) >= 0.999f) {
+		if (IsFullExtentScale(GetDynamicWidthRatio(rtMgr)) && IsFullExtentScale(GetDynamicHeightRatio(rtMgr))) {
 			return false;
 		}
 		if (hbaoActive) {
@@ -110,7 +110,7 @@ namespace F4R_Upscaling
 		savedPassResolution.active = IsDynamicResolutionActivated(rtMgr);
 		savedPassResolution.viewportDefault = IsDynamicViewportDefault(rtMgr);
 		ApplyScaledTargetMetadata(true);
-		rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
+		DropDynamicResolutionToFullExtent(rtMgr);
 		SetDynamicViewportDefault(rtMgr, false);
 		StageExtentDepth();
 		hbaoActive = true;
@@ -174,9 +174,7 @@ namespace F4R_Upscaling
 				}
 			}
 		}
-		for (std::uint32_t i = 0; i < kProxyTargetMetaCount; i++) {
-			rtMgr.renderTargetDataArray[i] = fullRenderTargetMeta[i];
-		}
+		RestoreFullRenderTargetMetadata();
 		UnstageExtentDepth();
 		rtMgr.SetDynamicResolutionState(savedPassResolution.widthScale, savedPassResolution.heightScale, savedPassResolution.active);
 		SetDynamicViewportDefault(rtMgr, savedPassResolution.viewportDefault);
@@ -209,7 +207,7 @@ namespace F4R_Upscaling
 
 	void Upscaling::RefreshHBAOCache()
 	{
-		if (!upsclEnabled || currentScale >= 0.999f) {
+		if (!upsclEnabled || IsFullExtentScale(currentScale)) {
 			ReleaseHBAOCache();
 			return;
 		}
@@ -217,7 +215,7 @@ namespace F4R_Upscaling
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
 		float widthRatio = GetDynamicWidthRatio(rtMgr);
 		float heightRatio = GetDynamicHeightRatio(rtMgr);
-		if (!rendererData || widthRatio >= 0.999f || heightRatio >= 0.999f || widthRatio <= 0.001f || heightRatio <= 0.001f) {
+		if (!rendererData || IsFullExtentScale(widthRatio) || IsFullExtentScale(heightRatio) || widthRatio <= kMinValidScale || heightRatio <= kMinValidScale) {
 			ReleaseHBAOCache();
 			return;
 		}

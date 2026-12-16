@@ -128,6 +128,7 @@ namespace F4R_Upscaling
 		bool samplerBiasActive = false;
 
 		std::unique_ptr<Texture2D> dlssOutputTexture;
+		std::unique_ptr<Texture2D> fsrOutputTexture;
 		ID3D11ComputeShader* mvFixShader = nullptr;
 		ID3D11ComputeShader* rcasShader = nullptr;
 		ID3D11Buffer* rcasCB = nullptr;
@@ -325,6 +326,7 @@ namespace F4R_Upscaling
 		void SwapBoundSRVsToProxy(ID3D11DeviceContext* a_ctx);
 		void ReleaseProxyTargets();
 		void ReleasePooledSSLRTexture();
+		void RestoreFullRenderTargetMetadata();
 
 		Upscaling() = default;
 

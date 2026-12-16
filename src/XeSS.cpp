@@ -203,7 +203,7 @@ namespace F4R_Upscaling
 		return true;
 	}
 
-	bool XeSS::CreateContext(std::uint32_t a_width, std::uint32_t a_height, QualityMode a_qualityMode, bool a_hdrInput)
+	bool XeSS::CreateContext(std::uint32_t a_width, std::uint32_t a_height, QualityMode a_qualityMode)
 	{
 		if (!device) {
 			return false;
@@ -234,11 +234,7 @@ namespace F4R_Upscaling
 		xess_d3d12_init_params_t params{};
 		params.outputResolution = { a_width, a_height };
 		params.qualitySetting = quality;
-		params.initFlags = XESS_INIT_FLAG_LDR_INPUT_COLOR;
-		if (a_hdrInput) {
-			params.initFlags = XESS_INIT_FLAG_NONE;
-			F4R_Upscaling::g_logger->LogInformation("XeSS: HDR input");
-		}
+		params.initFlags = XESS_INIT_FLAG_NONE;
 		params.creationNodeMask = 0;
 		params.visibleNodeMask = 0;
 		params.pTempBufferHeap = nullptr;

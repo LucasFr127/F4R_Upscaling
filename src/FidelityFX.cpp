@@ -2,6 +2,7 @@
 #include "PCH.hpp"
 #include "Upscaling.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -14,12 +15,16 @@ namespace F4R_Upscaling
 	{
 		void WrapDX11TextureAsFfxResource(
 			FfxResource& res,
-			ID3D11Resource* texture)
+			ID3D11Resource* texture,
+			FfxResourceStates state = FFX_RESOURCE_STATE_PIXEL_COMPUTE_READ)
 		{
 			std::memset(&res, 0, sizeof(FfxResource));
 			res.resource = texture;
+			res.state = state;
 			res.description.type = FFX_RESOURCE_TYPE_TEXTURE2D;
-			res.description.usage = static_cast<FfxResourceUsage>(FFX_RESOURCE_STATE_PIXEL_COMPUTE_READ);
+			res.description.usage = state == FFX_RESOURCE_STATE_UNORDERED_ACCESS ?
+										FFX_RESOURCE_USAGE_UAV :
+										FFX_RESOURCE_USAGE_READ_ONLY;
 
 			if (texture) {
 				D3D11_RESOURCE_DIMENSION dim;
@@ -50,8 +55,7 @@ namespace F4R_Upscaling
 		ID3D11Device* device,
 		std::uint32_t backBufferWidth,
 		std::uint32_t backBufferHeight,
-		DXGI_FORMAT backBufferFormat,
-		bool hdrInput)
+		DXGI_FORMAT backBufferFormat)
 	{
 		if (!fsrScratchBuffer.empty()) {
 			F4R_Upscaling::g_logger->LogWarning("CreateFSRResources: already created, skipping");
@@ -80,10 +84,8 @@ namespace F4R_Upscaling
 
 		FfxFsr3ContextDescription contextDesc = {};
 		contextDesc.flags = FFX_FSR3_ENABLE_UPSCALING_ONLY;
-		if (hdrInput) {
-			contextDesc.flags |= FFX_FSR3_ENABLE_HIGH_DYNAMIC_RANGE;
-			F4R_Upscaling::g_logger->LogInformation("FSR3: HDR input");
-		}
+		contextDesc.flags |= FFX_FSR3_ENABLE_HIGH_DYNAMIC_RANGE;
+		contextDesc.flags |= FFX_FSR3_ENABLE_AUTO_EXPOSURE;
 		contextDesc.maxRenderSize = { backBufferWidth, backBufferHeight };
 		contextDesc.maxUpscaleSize = { backBufferWidth, backBufferHeight };
 		contextDesc.displaySize = { backBufferWidth, backBufferHeight };
@@ -118,6 +120,7 @@ namespace F4R_Upscaling
 
 	ID3D11Resource* FidelityFX::Apply(
 		ID3D11Texture2D* texture,
+		ID3D11Texture2D* outputTexture,
 		ID3D11Resource* depthResource,
 		ID3D11Resource* motionVectorResource,
 		float jitterX,
@@ -142,6 +145,9 @@ namespace F4R_Upscaling
 
 		FfxResource colorResource;
 		WrapDX11TextureAsFfxResource(colorResource, texture);
+
+		FfxResource outputResource;
+		WrapDX11TextureAsFfxResource(outputResource, outputTexture, FFX_RESOURCE_STATE_UNORDERED_ACCESS);
 
 		FfxResource providerDepth = {};
 		if (depthResource) {
@@ -204,9 +210,7 @@ namespace F4R_Upscaling
 			}
 		}
 
-		float cameraNear = 0.0f;
-		float cameraFar = 1.0f;
-		GetCameraNearFar(cameraNear, cameraFar);
+		const auto [cameraNear, cameraFar] = GetCameraNearFar();
 
 		float cameraFovAngleVertical = 1.0f;
 		{
@@ -223,13 +227,13 @@ namespace F4R_Upscaling
 		dispatch.color = colorResource;
 		dispatch.depth = providerDepth;
 		dispatch.motionVectors = providerMotionVectors;
-		dispatch.upscaleOutput = colorResource;
+		dispatch.upscaleOutput = outputResource;
 		dispatch.jitterOffset.x = -jitterX;
 		dispatch.jitterOffset.y = -jitterY;
 		dispatch.motionVectorScale.x = static_cast<float>(renderWidth);
 		dispatch.motionVectorScale.y = static_cast<float>(renderHeight);
-		dispatch.enableSharpening = true;
-		dispatch.sharpness = aa.settings.sharpness;
+		dispatch.enableSharpening = aa.settings.sharpness > 0.0f;
+		dispatch.sharpness = std::clamp(aa.settings.sharpness, 0.0f, 1.0f);
 		dispatch.frameTimeDelta = frameTimeDelta;
 		dispatch.preExposure = 1.0f;
 		dispatch.reset = aa.resetHistory;
@@ -265,7 +269,7 @@ namespace F4R_Upscaling
 			return nullptr;
 		}
 
-		return static_cast<ID3D11Resource*>(texture);
+		return static_cast<ID3D11Resource*>(outputTexture);
 	}
 
 }

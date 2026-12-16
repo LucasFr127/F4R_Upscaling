@@ -214,7 +214,7 @@ method = settings.method;
 		}
 		currentScale = desiredScale;
 
-		if (currentScale < 0.999f && startupFrameGuard < 5) {
+		if (IsScaledScale(currentScale) && startupFrameGuard < 5) {
 			desiredScale = 1.0f;
 			currentScale = 1.0f;
 		}
@@ -223,7 +223,7 @@ method = settings.method;
 
 		{
 			const bool wantSamplerBias = upsclEnabled;
-			const bool scaled = desiredScale < 0.999f;
+			const bool scaled = IsScaledScale(desiredScale);
 			const float scaleCompensation = scaled ? std::log2(desiredScale) : 0.0f;
 			const float samplerBias = scaleCompensation + settings.anisotropicMipBias;
 			samplerBiasActive = wantSamplerBias && (samplerBias != 0.0f);
@@ -279,9 +279,9 @@ method = settings.method;
 			}
 		}
 
-		if (!upsclEnabled || currentScale >= 0.999f) {
+		if (!upsclEnabled || IsFullExtentScale(currentScale)) {
 			RebuildScaledProxies(1.0f, 1.0f);
-			rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
+			DropDynamicResolutionToFullExtent(rtMgr);
 		}
 		else if (state.screenWidth >= 1 && state.screenHeight >= 1) {
 			std::uint32_t snapW = static_cast<std::uint32_t>(static_cast<float>(state.screenWidth) * currentScale);
@@ -426,8 +426,7 @@ method = settings.method;
 		auto* state = RE::BSGraphics::State::GetSingleton();
 		auto* rtMgr = RE::BSGraphics::RenderTargetManager::GetSingleton();
 		if (state) {
-			state->offsetX = 0.0f;
-			state->offsetY = 0.0f;
+			ResetJitterOffsets(*state);
 		}
 		providerOutputLatched = false;
 		if (rtMgr) {

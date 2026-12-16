@@ -15,7 +15,7 @@ namespace
 		auto& up = Upscaling::GetSingleton();
 		const bool proxyPassOpen = up.scaledTargetsOverridden || up.sslrPassOpen || up.compositePassOpen;
 
-		if (up.upsclEnabled && up.currentScale < 0.999f && !proxyPassOpen && up.StageExtentDepth()) {
+		if (up.upsclEnabled && IsScaledScale(up.currentScale) && !proxyPassOpen && up.StageExtentDepth()) {
 			g_originalLensFlare_Render(a_camera);
 			up.UnstageExtentDepth();
 			return;

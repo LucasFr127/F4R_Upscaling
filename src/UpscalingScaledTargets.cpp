@@ -77,7 +77,7 @@ namespace F4R_Upscaling
 		priorScaledWidthRatio = a_widthRatio;
 		priorScaledHeightRatio = a_heightRatio;
 
-		if (a_widthRatio >= 0.999f && a_heightRatio >= 0.999f) {
+		if (IsFullExtentScale(a_widthRatio) && IsFullExtentScale(a_heightRatio)) {
 			if (scaledTargetsValid) {
 				ReleaseScaledTargets();
 			}
@@ -171,7 +171,6 @@ namespace F4R_Upscaling
 		scaledTargetsValid = true;
 
 		if (ctx) {
-			static const std::array<float, 4> kClearZero = { 0.0f, 0.0f, 0.0f, 0.0f };
 			const std::uint32_t slot = ResolveRenderTargetID(RE::BSGraphics::RenderTargetID::kMain);
 			if (slot < rendererData->renderTargets.size()) {
 				auto* rtv = reinterpret_cast<ID3D11RenderTargetView*>(rendererData->renderTargets[slot].rtView);

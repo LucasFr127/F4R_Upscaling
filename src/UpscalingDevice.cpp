@@ -241,9 +241,7 @@ namespace F4R_Upscaling
 		void FillViewDepthConstants(ViewDepthConstants& a_out)
 		{
 			auto* state = RE::BSGraphics::State::GetSingleton();
-			float cameraNear = 0.0f;
-			float cameraFar = 1.0f;
-			GetCameraNearFar(cameraNear, cameraFar);
+			const auto [cameraNear, cameraFar] = GetCameraNearFar();
 			a_out.cameraFar = cameraFar;
 			a_out.cameraNear = cameraNear;
 			a_out.cameraFarMinusNear = cameraFar - cameraNear;

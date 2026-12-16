@@ -2,7 +2,7 @@ set_xmakever("3.0.0")
 
 -- Plugin metadata (mirrors the old CMakeLists.txt cache variables).
 local plugin_author  = "Tpiac"
-local plugin_version = "1.5.0.0"
+local plugin_version = "1.5.1.0"
 local plugin_license = "GPL-3.0-or-later"
 
 local version_major, version_minor, version_patch, version_tweak =
@@ -115,9 +115,7 @@ target(variant, function()
         add_links(
             "ffx_backend_dx11_x64",
             "ffx_fsr3upscaler_x64",
-            "ffx_fsr3_x64",
-            "ffx_opticalflow_x64",
-            "ffx_frameinterpolation_x64"
+            "ffx_fsr3_x64"
         )
     end
 

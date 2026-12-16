@@ -228,9 +228,7 @@ namespace F4R_Upscaling
 		constants.cameraRight = ToStreamlineFloat3(reinterpret_cast<const float*>(&camView.viewRight));
 		constants.cameraFwd = ToStreamlineFloat3(reinterpret_cast<const float*>(&camView.viewDir));
 
-		float cameraNear = 0.0f;
-		float cameraFar = 1.0f;
-		GetCameraNearFar(cameraNear, cameraFar);
+		const auto [cameraNear, cameraFar] = GetCameraNearFar();
 		constants.cameraNear = cameraNear;
 		constants.cameraFar = cameraFar;
 		constants.cameraAspectRatio = (state.screenHeight != 0) ? static_cast<float>(state.screenWidth) / static_cast<float>(state.screenHeight) : 1.0f;
@@ -337,7 +335,6 @@ namespace F4R_Upscaling
 
 	bool Streamline::Evaluate(
 		ID3D11Resource* a_colorResource,
-		ID3D11ShaderResourceView* a_colorSRV,
 		ID3D11Resource* a_colorOutResource,
 		ID3D11Resource* a_motionVectorsResource,
 		ID3D11Resource* a_depthResource,
@@ -374,18 +371,12 @@ namespace F4R_Upscaling
 			return false;
 		}
 
-		bool isHDR = false;
-		if (a_colorSRV) {
-			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-			a_colorSRV->GetDesc(&srvDesc);
-			isHDR = IsHDRColorFormat(srvDesc.Format);
-		}
-
 		sl::DLSSOptions options{};
 		options.mode = *mode;
 		options.outputWidth = state.screenWidth;
 		options.outputHeight = state.screenHeight;
-		options.colorBuffersHDR = isHDR ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+		options.colorBuffersHDR = sl::Boolean::eTrue;
+		options.useAutoExposure = sl::Boolean::eTrue;
 
 		static constexpr std::array<sl::DLSSPreset, 4> kDLSSPresetMap{
 			sl::DLSSPreset::ePresetJ,

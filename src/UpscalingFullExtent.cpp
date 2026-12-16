@@ -102,9 +102,7 @@ namespace F4R_Upscaling
 
 			ID3D11ShaderResourceView* srvs[1] = { depthSRV };
 			if (canLinearize) {
-				float cameraNear = 0.0f;
-				float cameraFar = 1.0f;
-				GetCameraNearFar(cameraNear, cameraFar);
+				const auto [cameraNear, cameraFar] = GetCameraNearFar();
 				detail::DepthLinearizeConstants constants{};
 				constants.screenExtentX = linearScreenW;
 				constants.screenExtentY = linearScreenH;
@@ -176,7 +174,7 @@ namespace F4R_Upscaling
 		if (!rendererData || !ctx) {
 			return false;
 		}
-		if (GetDynamicWidthRatio(a_rtMgr) >= 0.999f && GetDynamicHeightRatio(a_rtMgr) >= 0.999f) {
+		if (IsFullExtentScale(GetDynamicWidthRatio(a_rtMgr)) && IsFullExtentScale(GetDynamicHeightRatio(a_rtMgr))) {
 			return false;
 		}
 
@@ -205,7 +203,6 @@ namespace F4R_Upscaling
 			}
 		}
 
-		static const std::array<float, 4> kClearZero = { 0.0f, 0.0f, 0.0f, 0.0f };
 		if (a_clearProxies) {
 			for (std::uint32_t i = 0; i < kProxyTargetCount; ++i) {
 				auto* rtv = reinterpret_cast<ID3D11RenderTargetView*>(scaledProxies[i].rtView);
@@ -257,6 +254,14 @@ namespace F4R_Upscaling
 		}
 	}
 
+	void Upscaling::RestoreFullRenderTargetMetadata()
+	{
+		auto& rtMgr = *RE::BSGraphics::RenderTargetManager::GetSingleton();
+		for (std::uint32_t i = 0; i < kProxyTargetMetaCount; ++i) {
+			rtMgr.renderTargetDataArray[i] = fullRenderTargetMeta[i];
+		}
+	}
+
 	void Upscaling::SwapBoundSRVsToProxy(ID3D11DeviceContext* a_ctx)
 	{
 		if (!a_ctx) {
@@ -301,7 +306,7 @@ namespace F4R_Upscaling
 
 		SwapBoundSRVsToProxy(ctx);
 
-		rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
+		DropDynamicResolutionToFullExtent(rtMgr);
 		SetDynamicViewportDefault(rtMgr, false);
 	}
 
@@ -359,9 +364,7 @@ namespace F4R_Upscaling
 
 		UnstageExtentDepth();
 
-		for (std::uint32_t i = 0; i < kProxyTargetMetaCount; ++i) {
-			a_rtMgr.renderTargetDataArray[i] = fullRenderTargetMeta[i];
-		}
+		RestoreFullRenderTargetMetadata();
 
 		auto* rendererData = RE::BSGraphics::RendererData::GetSingleton();
 		if (rendererData) {

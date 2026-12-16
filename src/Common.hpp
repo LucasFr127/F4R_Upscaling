@@ -4,8 +4,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <optional>
+#include <string>
+#include <utility>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -24,6 +27,7 @@
 namespace RE::BSGraphics
 {
 	class RenderTargetManager;
+	class State;
 }
 
 namespace REX::Logging
@@ -44,12 +48,7 @@ namespace F4R_Upscaling
 		}
 	}
 
-	inline bool IsHDRColorFormat(DXGI_FORMAT a_format) noexcept
-	{
-		return a_format == DXGI_FORMAT_R11G11B10_FLOAT ||
-			   a_format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
-			   a_format == DXGI_FORMAT_R32G32B32A32_FLOAT;
-	}
+	inline constexpr std::array<float, 4> kClearZero{ 0.0f, 0.0f, 0.0f, 0.0f };
 
 	inline bool IsAE()
 	{
@@ -80,6 +79,13 @@ namespace F4R_Upscaling
 			a_far = *reinterpret_cast<float*>(
 				REL::Relocation<std::uintptr_t>{ REL::Id<>{ 0x296533 } }.GetAddress());
 		}
+	}
+
+	[[nodiscard]] inline std::pair<float, float> GetCameraNearFar() noexcept
+	{
+		std::pair<float, float> nearFar{ 0.0f, 1.0f };
+		GetCameraNearFar(nearFar.first, nearFar.second);
+		return nearFar;
 	}
 
 	constexpr std::uint32_t ToRenderTargetIndex(RE::BSGraphics::RenderTargetID a_id) noexcept
@@ -115,9 +121,27 @@ namespace F4R_Upscaling
 		return a_rtMgr.GetDynamicHeightRatio();
 	}
 
+	inline constexpr float kScaleEpsilon = 0.999f;
+	inline constexpr float kMinValidScale = 0.001f;
+
+	[[nodiscard]] inline bool IsFullExtentScale(float a_scale) noexcept
+	{
+		return a_scale >= kScaleEpsilon;
+	}
+
+	[[nodiscard]] inline bool IsScaledScale(float a_scale) noexcept
+	{
+		return a_scale < kScaleEpsilon;
+	}
+
 	inline bool IsDynamicResolutionActivated(RE::BSGraphics::RenderTargetManager& a_rtMgr)
 	{
 		return a_rtMgr.IsDynamicResolutionCurrentlyActivated();
+	}
+
+	inline void DropDynamicResolutionToFullExtent(RE::BSGraphics::RenderTargetManager& a_rtMgr)
+	{
+		a_rtMgr.SetDynamicResolutionState(1.0f, 1.0f, false);
 	}
 
 	inline bool IsDynamicViewportDefault(RE::BSGraphics::RenderTargetManager& a_rtMgr)
@@ -128,6 +152,12 @@ namespace F4R_Upscaling
 	inline void SetDynamicViewportDefault(RE::BSGraphics::RenderTargetManager& a_rtMgr, bool a_useDynamicViewport)
 	{
 		a_rtMgr.SetUseDynamicResolutionViewportAsDefaultViewport(a_useDynamicViewport);
+	}
+
+	inline void ResetJitterOffsets(RE::BSGraphics::State& a_state) noexcept
+	{
+		a_state.offsetX = 0.0f;
+		a_state.offsetY = 0.0f;
 	}
 
 	namespace UnmappedRenderTargetID
@@ -288,6 +318,31 @@ namespace F4R_Upscaling
 			return nullptr;
 		}
 		return (g_enbLoaded && g_realContext) ? g_realContext : reinterpret_cast<ID3D11DeviceContext*>(rd->context);
+	}
+
+	[[nodiscard]] inline std::string DxgiFormatName(DXGI_FORMAT a_format)
+	{
+		switch (a_format) {
+			case DXGI_FORMAT_UNKNOWN:
+				return "UNKNOWN";
+			case DXGI_FORMAT_R32G32B32A32_FLOAT:
+				return "R32G32B32A32_FLOAT";
+			case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+				return "R16G16B16A16_TYPELESS";
+			case DXGI_FORMAT_R16G16B16A16_FLOAT:
+				return "R16G16B16A16_FLOAT";
+			case DXGI_FORMAT_R10G10B10A2_UNORM:
+				return "R10G10B10A2_UNORM";
+			case DXGI_FORMAT_R11G11B10_FLOAT:
+				return "R11G11B10_FLOAT";
+			case DXGI_FORMAT_R8G8B8A8_UNORM:
+				return "R8G8B8A8_UNORM";
+			case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+				return "R8G8B8A8_UNORM_SRGB";
+			default:
+				break;
+		}
+		return std::format("Unknown({})", static_cast<std::uint32_t>(a_format));
 	}
 
 	struct UnscaledPassState
